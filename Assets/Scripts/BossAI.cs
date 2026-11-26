@@ -86,6 +86,14 @@ public class BossAI : MonoBehaviour
     [Header("Derribo del jugador")]
     [SerializeField] private bool knockdownOnCharge = true; // la Embestida te tira al suelo
     [SerializeField] private bool knockdownOnSweep = true;  // el Barrido te tira al suelo
+    [SerializeField] private bool knockdownOnZarpazo = true; // el Zarpazo te tira al suelo (con su propia animación)
+    [SerializeField] private bool knockdownOnStomp = true;   // el Pisotón te tira al suelo (con la animación de siempre)
+
+    [Header("Embestida: pasa de largo")]
+    [Tooltip("Metros extra que sigue avanzando después del recorrido normal (Lunge Distance), para que te pase de largo y termine detrás de ti. La velocidad no cambia: el avance dura más.")]
+    [SerializeField, Min(0f)] private float chargeExtraDistance = 18f;
+    [Tooltip("Durante la embestida el boss puede atravesar al jugador (si no, se frena contra él y no pasa de largo).")]
+    [SerializeField] private bool chargePassesThroughPlayer = true;
 
     [Header("Zonas de golpe")]
     [SerializeField, Min(0.1f)] private float hitboxSizeMultiplier = 1.5f; // agranda la zona de todos los ataques
@@ -167,6 +175,8 @@ public class BossAI : MonoBehaviour
     private PlayerHitFeedback playerFeedback;
     private PlayerController playerMovement;
     private ThirdPersonCamera cameraShaker;
+    private CharacterController playerCharacterController;
+    private bool playerCollisionIgnored;
     private float playerRadius = 0.5f;
     private bool weaponAnimationEnabled;
     private Material material;
@@ -207,6 +217,7 @@ public class BossAI : MonoBehaviour
     public AttackShape CurrentAttackShape { get; private set; }
     public float CurrentAttackDuration { get; private set; } = 1f;
     public bool IsAttacking => state == State.Attack;
+    public bool IsHitboxActive => hitboxActive; // true mientras el golpe daña (en la Embestida, mientras corre)
 
     private float SpeedMultiplier => phase == 2 ? phase2SpeedMultiplier : 1f;
     private Color BaseColor => state == State.Staggered ? staggerColor : (phase == 2 ? phase2Color : phase1Color);
@@ -242,6 +253,7 @@ public class BossAI : MonoBehaviour
         if (Camera.main != null) cameraShaker = Camera.main.GetComponent<ThirdPersonCamera>();
 
         CharacterController playerController = player.GetComponent<CharacterController>();
+        playerCharacterController = playerController;
         if (playerController != null)
             playerRadius = playerController.radius * Mathf.Max(player.lossyScale.x, player.lossyScale.z);
 
@@ -260,6 +272,7 @@ public class BossAI : MonoBehaviour
     {
         health.Damaged -= OnDamaged;
         health.Died -= OnDied;
+        SetPlayerCollision(true);
     }
 
     private void OnDestroy()
@@ -269,6 +282,9 @@ public class BossAI : MonoBehaviour
 
     private void Update()
     {
+        // Si la embestida se cortó (aturdimiento, muerte), se vuelve a activar la colisión con el jugador.
+        if (playerCollisionIgnored && state != State.Attack) SetPlayerCollision(true);
+
         if (state == State.Dead) return;
 
         switch (state)
@@ -410,20 +426,29 @@ public class BossAI : MonoBehaviour
             SpawnImpactDust(attack);
         }
         float trailTimer = 0f;
+        // La embestida mantiene su velocidad y avanza más metros, así que el avance dura más.
+        float lungeTime = attack.active;
+        float lungeSpeed = 0f;
         if (attack.shape == AttackShape.Charge)
         {
             chargeDir = FlatForward();
             UpdateChargeMarker(attack, true);
+
+            lungeSpeed = attack.lungeDistance / active;
+            lungeTime = LungeDistance(attack) / Mathf.Max(lungeSpeed, 0.01f);
+
+            // La cámara fijada se queda fijada si esquivas; solo se suelta si la embestida te derriba.
+            if (chargePassesThroughPlayer) SetPlayerCollision(false);
         }
 
         t = 0f;
-        while (t < attack.active)
+        while (t < lungeTime)
         {
             t += Time.deltaTime;
             PoseStrike(t / active);
 
             if (attack.shape == AttackShape.Charge)
-                controller.Move(chargeDir * (attack.lungeDistance / active) * Time.deltaTime);
+                controller.Move(chargeDir * lungeSpeed * Time.deltaTime);
             else if (attack.shape == AttackShape.TipSphere && attack.stepDistance > 0f)
                 controller.Move(FlatForward() * (attack.stepDistance / active) * Time.deltaTime);
 
@@ -443,6 +468,7 @@ public class BossAI : MonoBehaviour
         }
         hitboxActive = false;
         HideChargeMarker(false);
+        SetPlayerCollision(true);
 
         // Zarpazo, barrido y final de la embestida levantan polvo al terminar el golpe.
         if (attack.shape != AttackShape.Ring)
@@ -485,6 +511,21 @@ public class BossAI : MonoBehaviour
         state = State.Chase;
     }
 
+    // Recorrido total de la embestida: el normal más los metros extra para pasar de largo.
+    private float LungeDistance(BossAttack attack)
+    {
+        return attack.lungeDistance + chargeExtraDistance;
+    }
+
+    // Activa o desactiva la colisión entre el boss y el jugador (para que la embestida lo atraviese).
+    private void SetPlayerCollision(bool collide)
+    {
+        if (playerCharacterController == null || controller == null) return;
+        if (collide == !playerCollisionIgnored) return; // ya está en ese estado
+        Physics.IgnoreCollision(controller, playerCharacterController, !collide);
+        playerCollisionIgnored = !collide;
+    }
+
     // ---------- Daño ----------
 
     private void DoHitCheck(BossAttack attack, float damage)
@@ -504,11 +545,15 @@ public class BossAI : MonoBehaviour
         if (finalDamage > 0f)
             damageApplied = playerHealth.TakeDamage(finalDamage); // respeta los i-frames de la esquiva
 
-        // La Embestida y el Barrido derriban al jugador (solo si el golpe sí entró, no si lo bloqueas).
+        // La Embestida, el Barrido, el Pisotón y el Zarpazo derriban al jugador (solo si el golpe sí entró, no si lo bloqueas).
+        // El Zarpazo usa su propia animación de derribo; los demás, la de siempre.
         bool knocksDown = (attack.shape == AttackShape.Charge && knockdownOnCharge)
-                          || (attack.shape == AttackShape.Fan && knockdownOnSweep);
+                          || (attack.shape == AttackShape.Fan && knockdownOnSweep)
+                          || (attack.shape == AttackShape.Ring && knockdownOnStomp)
+                          || (attack.shape == AttackShape.TipSphere && knockdownOnZarpazo);
         if (damageApplied && knocksDown && outcome != HitOutcome.Blocked && playerMovement != null)
-            playerMovement.StartKnockdown(transform.position);
+            playerMovement.StartKnockdown(transform.position,
+                attack.shape == AttackShape.TipSphere ? PlayerController.KnockdownKind.Zarpazo : PlayerController.KnockdownKind.Standard);
 
         if (outcome == HitOutcome.Parried) Stagger();
     }
@@ -744,7 +789,7 @@ public class BossAI : MonoBehaviour
         float r = EffectiveRadius(attack) + playerRadius;
 
         Vector3 start = transform.position + dir * attack.reach;
-        Vector3 end = start + dir * attack.lungeDistance;
+        Vector3 end = start + dir * LungeDistance(attack);
         float y = GroundY(end) + 0.05f;
         start.y = y;
         end.y = y;
@@ -758,7 +803,7 @@ public class BossAI : MonoBehaviour
 
         Vector3 middle = (start + end) * 0.5f;
         chargeStrip.transform.SetPositionAndRotation(middle, Quaternion.LookRotation(dir));
-        chargeStrip.transform.localScale = new Vector3(r * 2f, 0.02f, attack.lungeDistance);
+        chargeStrip.transform.localScale = new Vector3(r * 2f, 0.02f, LungeDistance(attack));
 
         chargeDisc.transform.SetPositionAndRotation(end, Quaternion.identity);
         chargeDisc.transform.localScale = new Vector3(r * 2.4f, 0.01f, r * 2.4f);
@@ -994,7 +1039,7 @@ public class BossAI : MonoBehaviour
     {
         Vector3 dir = FlatForward();
         Vector3 start = GetHitCenter(attack);
-        Vector3 end = start + dir * attack.lungeDistance;
+        Vector3 end = start + dir * LungeDistance(attack);
 
         Gizmos.color = color;
         Gizmos.DrawLine(start, end);

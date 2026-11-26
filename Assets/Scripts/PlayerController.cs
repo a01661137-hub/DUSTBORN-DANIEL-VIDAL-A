@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// Base de movimiento estilo soulslike: caminar/correr, esquiva (roll) con i-frames
 /// y sistema de stamina. Requiere un CharacterController en el objeto.
-/// Usa el Input Manager clásico (Horizontal, Vertical, Fire3 = correr) y la tecla de esquivar de Roll Key.
+/// Los controles los lee GameInput (teclado y mando).
 /// </summary>
 [RequireComponent(typeof(CharacterController))]
 public class PlayerController : MonoBehaviour
@@ -13,68 +13,64 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float runSpeed = 6f;
     [SerializeField] private float rotationSpeed = 12f;
     [SerializeField] private float gravity = -20f;
-
-    [Header("Teclas")]
-    [Tooltip("Tecla para esquivar (roll).")]
-    [SerializeField] private KeyCode rollKey = KeyCode.Space;
-
-    [Header("Cámara fijada: esquive hacia atrás y de lado")]
-    [Tooltip("Sin tecla de dirección (o con S) con la cámara fijada: salto hacia atrás.")]
-    [SerializeField] private float rollBackSpeed = 8f;
-    [SerializeField] private float rollBackDuration = 0.45f;
-    [Tooltip("Con A o D con la cámara fijada: roll de lado.")]
-    [SerializeField] private float rollSideSpeed = 7f;
-    [SerializeField] private float rollSideDuration = 0.6f;
-    [SerializeField] private float rollLockedDirectionalRecovery = 0.15f;
-
-    [Header("Suavizado de movimiento")]
-    [SerializeField] private float acceleration = 25f; // qué tan rápido alcanza la velocidad (más alto = más brusco)
-    [SerializeField] private float deceleration = 30f; // qué tan rápido frena al soltar las teclas
-
-    [Header("Cámara fijada (lock-on)")]
+    [Tooltip("Qué tan rápido alcanza la velocidad (más alto = más brusco).")]
+    [SerializeField] private float acceleration = 25f;
+    [Tooltip("Qué tan rápido frena al soltar el stick o las teclas.")]
+    [SerializeField] private float deceleration = 30f;
     [Tooltip("Si está desmarcado, no puedes correr mientras la cámara está fijada a un enemigo.")]
     [SerializeField] private bool runWhileLockedOn = false;
-    [Tooltip("Velocidad base del roll con la cámara fijada (menor que Roll Walk Speed = recorre menos distancia).")]
-    [SerializeField] private float rollLockedSpeed = 7f;
-    [Tooltip("Duración del roll con la cámara fijada. Menor que Roll Walk Duration = la animación se ve más rápida.")]
-    [SerializeField] private float rollLockedDuration = 0.5f;
-    [Tooltip("Tiempo de levantarse después del roll con la cámara fijada.")]
-    [SerializeField] private float rollLockedRecoveryTime = 0.15f;
 
-    [Header("Esquivar (Roll)")]
-    [SerializeField] private float rollWalkSpeed = 10f;   // velocidad base del roll si estabas caminando o quieto
-    [SerializeField] private float rollRunSpeed = 15f;    // velocidad base del roll si venías corriendo
-    [SerializeField] private float rollRunThreshold = 4.5f; // desde qué velocidad cuenta como "venía corriendo"
-    [Tooltip("Multiplica la velocidad durante el roll: izquierda = inicio, derecha = final. Arranca rápido y termina lento.")]
+    [Header("Teclado")]
+    [SerializeField] private KeyCode rollKey = KeyCode.Space;
+    [SerializeField] private KeyCode runKey = KeyCode.LeftShift;
+
+    // Un roll se define con dos números: cuántos metros recorre y cuánto dura (la animación se ajusta a esa duración).
+    [System.Serializable]
+    public class RollSettings
+    {
+        [Tooltip("Metros que recorre durante el roll.")]
+        public float distance = 6f;
+        [Tooltip("Segundos que dura. Menos = roll y animación más rápidos.")]
+        public float duration = 0.5f;
+    }
+
+    [Header("Roll corriendo")]
+    [SerializeField] private RollSettings rollRun = new RollSettings { distance = 7f, duration = 0.5f };
+    [Tooltip("Probabilidad (0 a 1) de que el roll corriendo sea el deslizado en vez del roll normal. 0 = nunca, 1 = siempre.")]
+    [SerializeField, Range(0f, 1f)] private float slideChance = 0.5f;
+    [SerializeField] private RollSettings rollSlide = new RollSettings { distance = 6.8f, duration = 0.6f };
+    [Tooltip("Velocidad mínima para que cuente como 'venías corriendo'.")]
+    [SerializeField] private float rollRunThreshold = 4.5f;
+
+    [Header("Roll caminando / quieto")]
+    [SerializeField] private RollSettings rollWalk = new RollSettings { distance = 6.6f, duration = 0.7f };
+    [Tooltip("Tiempo después del roll en que te levantas: avanzas más lento, sin correr ni esquivar.")]
+    [SerializeField] private float rollWalkRecovery = 0.3f;
+
+    [Header("Roll con la cámara fijada")]
+    [Tooltip("Roll hacia adelante.")]
+    [SerializeField] private RollSettings rollLocked = new RollSettings { distance = 3.3f, duration = 0.5f };
+    [Tooltip("Sin dirección (o hacia atrás): salto hacia atrás.")]
+    [SerializeField] private RollSettings rollBack = new RollSettings { distance = 3.4f, duration = 0.45f };
+    [Tooltip("Hacia los lados.")]
+    [SerializeField] private RollSettings rollSide = new RollSettings { distance = 4f, duration = 0.6f };
+    [Tooltip("Tiempo de levantarse después de cualquier roll con la cámara fijada.")]
+    [SerializeField] private float lockedRollRecovery = 0.15f;
+
+    [Header("Roll (todos)")]
+    [Tooltip("Forma de la velocidad durante el roll: izquierda = inicio, derecha = final. No cambia la distancia total, solo cómo se reparte.")]
     [SerializeField]
     private AnimationCurve rollSpeedCurve = new AnimationCurve(
         new Keyframe(0f, 1.4f), new Keyframe(1f, 0.5f));
-    [SerializeField] private float rollWalkDuration = 0.7f; // cuánto dura el roll caminando (más largo = animación más lenta)
-    [SerializeField] private float rollRunDuration = 0.5f;  // cuánto dura el roll corriendo
-    [Tooltip("Tiempo después del roll CAMINANDO en que te levantas: puedes avanzar pero más lento, sin correr ni esquivar.")]
-    [SerializeField] private float rollRecoveryTime = 0.3f;
-    [Tooltip("Lo mismo pero para el roll CORRIENDO. 0 = sin recuperación (el roll corriendo queda como antes).")]
-    [SerializeField] private float rollRunRecoveryTime = 0f;
-    [Header("Roll corriendo: variante de barrido")]
-    [Tooltip("Probabilidad (0 a 1) de que el roll corriendo sea el barrido en vez del roll normal. 0.5 = mitad y mitad, 0 = nunca.")]
-    [SerializeField, Range(0f, 1f)] private float rollRunAltChance = 0.5f;
-    [SerializeField] private float rollRunAltSpeed = 12f;       // velocidad base del barrido
-    [SerializeField] private float rollRunAltDuration = 0.6f;   // duración del barrido (más larga = animación más lenta)
-    [SerializeField] private float rollRunAltRecoveryTime = 0f; // recuperación después del barrido
-
-    [Header("Roll: impulso")]
-    [Tooltip("Al terminar el roll corriendo, conserva el impulso (frena poco a poco, o sigue corriendo si mantienes W) en vez de detenerse en seco.")]
-    [SerializeField] private bool rollRunKeepsMomentum = true;
-    [Tooltip("Velocidad al empezar a levantarte (0.35 = 35%). Sube poco a poco hasta el 100%.")]
-    [SerializeField, Range(0f, 1f)] private float rollRecoverySpeedMultiplier = 0.35f;
-    [Tooltip("Aceleración justo después de un roll. Más bajo = el cambio de velocidad es más lento y suave.")]
-    [SerializeField] private float rollExitAcceleration = 6f;
-    [Tooltip("Cuántos segundos dura esa aceleración suave después del roll.")]
-    [SerializeField] private float rollExitAccelTime = 0.6f;
-    [Tooltip("Qué tan rápido gira la dirección del impulso hacia donde apuntas después del roll (grados por segundo). Más alto = patina menos.")]
-    [SerializeField] private float rollExitTurnSpeed = 720f;
-    [SerializeField] private float invulnerableTime = 0.25f; // i-frames al inicio del roll
+    [Tooltip("Segundos de invulnerabilidad al inicio del roll.")]
+    [SerializeField] private float invulnerableTime = 0.25f;
     [SerializeField] private float rollStaminaCost = 20f;
+
+    // Ajustes internos de la salida del roll (ya no se muestran en el Inspector).
+    private const float RecoverySpeedMultiplier = 0.35f; // velocidad al empezar a levantarte del roll de caminar
+    private const float ExitAcceleration = 6f;           // aceleración suave después del roll de caminar
+    private const float ExitAccelTime = 0.6f;
+    private const float ExitTurnSpeed = 720f;            // qué tan rápido gira el impulso hacia donde apuntas
 
     [Header("Derribo (Embestida y Barrido del jefe)")]
     [Tooltip("Fase 1 del derribo: cuánto dura la animación de caer y quedarte en el suelo (hasta que empieza a levantarse). La animación se ajusta a este tiempo.")]
@@ -92,6 +88,20 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Gira al personaje hacia el jefe al ser derribado (para animaciones de caer de espaldas). Desmárcalo si tu animación cae hacia adelante.")]
     [SerializeField] private bool knockdownFaceAttacker = true;
 
+    [Header("Derribo del Zarpazo (animación distinta)")]
+    [Tooltip("Cuánto dura la animación de caer del Zarpazo.")]
+    [SerializeField] private float zarpazoKnockdownDuration = 1.0f;
+    [Tooltip("Cuánto dura la animación de levantarse después del Zarpazo.")]
+    [SerializeField] private float zarpazoGetUpDuration = 1.0f;
+    [Tooltip("Marcado: el desplazamiento lo hace la propia animación del Zarpazo (hace falta RootMotionRelay en el modelo) y se ignoran Distance y Time de abajo. Desmarcado: te lanza el código.")]
+    [SerializeField] private bool zarpazoUseClipMotion = true;
+    [Tooltip("Multiplica el desplazamiento que trae la animación. 1 = como viene en el clip, 1.5 = un 50% más lejos, 0.5 = la mitad.")]
+    [SerializeField, Min(0f)] private float zarpazoClipMotionScale = 1.5f;
+    [SerializeField] private float zarpazoKnockbackDistance = 2.5f;
+    [SerializeField] private float zarpazoKnockbackTime = 0.6f;
+    [Tooltip("Gira al personaje hacia el jefe al caer por el Zarpazo. Desmárcalo si esa animación cae hacia adelante o de lado.")]
+    [SerializeField] private bool zarpazoFaceAttacker = true;
+
     [Header("Stamina")]
     [SerializeField] private float maxStamina = 100f;
     [SerializeField] private float staminaRegenPerSecond = 25f;
@@ -108,7 +118,8 @@ public class PlayerController : MonoBehaviour
     private LockedRollKind lockedRollKind = LockedRollKind.None;
     private Vector3 currentVelocity; // velocidad horizontal suavizada
     private Vector3 rollDirection;
-    private float currentRollSpeed;
+    private float currentRollDistance;
+    private float curveIntegral = 1f;
     private float currentRollDuration = 0.5f;
     private float recoveryTimer;
     private float exitAccelTimer;
@@ -144,25 +155,49 @@ public class PlayerController : MonoBehaviour
 
     // Derribado por el jefe: no puedes moverte, atacar, guardar ni curarte hasta levantarte.
     public bool IsKnockedDown => knockdownTimer > 0f;
-    public bool IsGettingUp => knockdownTimer > 0f && knockdownTimer <= getUpDuration + getUpExitLock; // fase 2: levantándote
-    public float KnockdownDuration => knockdownDuration;
+    public bool IsGettingUp => knockdownTimer > 0f && knockdownTimer <= KdGetUp + getUpExitLock; // fase 2: levantándote
+    public float KnockdownDuration => KdFall;
+
+    // Tipo de derribo (lo lee PlayerAnimator para elegir la animación).
+    public enum KnockdownKind { Standard, Zarpazo }
+    public KnockdownKind CurrentKnockdownKind => knockdownKind;
+
+    // El derribo del Zarpazo se mueve con el desplazamiento de la animación (lo lee RootMotionRelay).
+    public bool UsesClipMotion => IsKnockedDown && knockdownKind == KnockdownKind.Zarpazo && zarpazoUseClipMotion;
+    public float ClipMotionScale => zarpazoClipMotionScale;
+    private KnockdownKind knockdownKind = KnockdownKind.Standard;
+
+    private float KdFall => knockdownKind == KnockdownKind.Zarpazo ? zarpazoKnockdownDuration : knockdownDuration;
+    private float KdGetUp => knockdownKind == KnockdownKind.Zarpazo ? zarpazoGetUpDuration : getUpDuration;
+    private float KdDistance => knockdownKind == KnockdownKind.Zarpazo ? zarpazoKnockbackDistance : knockbackDistance;
+    private float KdTime => knockdownKind == KnockdownKind.Zarpazo ? zarpazoKnockbackTime : knockbackTime;
+    private bool KdFaceAttacker => knockdownKind == KnockdownKind.Zarpazo ? zarpazoFaceAttacker : knockdownFaceAttacker;
 
     // La cámara está fijada a un enemigo (lo lee PlayerAnimator para el caminar de lado).
     public bool IsLockedOn => thirdPersonCamera != null && thirdPersonCamera.IsLockedOn;
-    public float GetUpDuration => getUpDuration;
+    public float GetUpDuration => KdGetUp;
 
     // Lo activa PlayerCombat mientras ataca: bloquea movimiento y esquiva.
     // También cuenta como bloqueado mientras estás derribado.
     public bool ActionLocked
     {
-        get => actionLocked || IsKnockedDown;
+        get => actionLocked || IsKnockedDown || IsStunned;
         set => actionLocked = value;
     }
 
+    // Aturdido un momento (por ejemplo al bloquear un golpe con el escudo): sin moverte, atacar ni guardar.
+    private float stunUntil;
+    public bool IsStunned => Time.time < stunUntil;
+    public void StartStun(float duration)
+    {
+        stunUntil = Mathf.Max(stunUntil, Time.time + duration);
+    }
+
     /// <summary>Lo llama BossAI al derribarte. fromPosition = de dónde viene el golpe.</summary>
-    public void StartKnockdown(Vector3 fromPosition)
+    public void StartKnockdown(Vector3 fromPosition, KnockdownKind kind = KnockdownKind.Standard)
     {
         if (IsKnockedDown || (health != null && health.IsDead)) return;
+        knockdownKind = kind;
 
         // Cancela cualquier roll o recuperación en curso.
         rollTimer = 0f;
@@ -176,9 +211,9 @@ public class PlayerController : MonoBehaviour
 
         knockbackDirection = away;
         knockbackElapsed = 0f;
-        if (knockdownFaceAttacker) transform.rotation = Quaternion.LookRotation(-away);
+        if (KdFaceAttacker) transform.rotation = Quaternion.LookRotation(-away);
 
-        knockdownTimer = knockdownDuration + getUpDuration + getUpExitLock; // caer + levantarse + regresar a la normalidad
+        knockdownTimer = KdFall + KdGetUp + getUpExitLock; // caer + levantarse + regresar a la normalidad
         regenTimer = staminaRegenDelay;
     }
 
@@ -204,6 +239,13 @@ public class PlayerController : MonoBehaviour
         controller = GetComponent<CharacterController>();
         health = GetComponent<Health>();
         Stamina = maxStamina;
+
+        // Promedio de la curva: sirve para que la distancia del roll sea exactamente la que pones.
+        float sum = 0f;
+        const int samples = 32;
+        for (int i = 0; i < samples; i++) sum += Mathf.Max(0f, rollSpeedCurve.Evaluate((i + 0.5f) / samples));
+        curveIntegral = Mathf.Max(0.01f, sum / samples);
+
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
     }
@@ -253,11 +295,14 @@ public class PlayerController : MonoBehaviour
     {
         currentVelocity = Vector3.zero;
 
-        float time = Mathf.Max(knockbackTime, 0.05f);
+        // Con el desplazamiento de la animación, el código no te lanza.
+        if (UsesClipMotion) return;
+
+        float time = Mathf.Max(KdTime, 0.05f);
         if (knockbackElapsed >= time) return;
 
         float t = knockbackElapsed / time;                 // 0 al inicio, 1 al final
-        float startSpeed = 2f * knockbackDistance / time;  // la velocidad baja linealmente hasta 0
+        float startSpeed = 2f * KdDistance / time;         // la velocidad baja linealmente hasta 0
         float speed = startSpeed * (1f - t);
 
         controller.Move(knockbackDirection * speed * Time.deltaTime);
@@ -267,8 +312,9 @@ public class PlayerController : MonoBehaviour
     // Dirección de input relativa a la cámara, sobre el plano horizontal.
     private Vector3 GetCameraRelativeInput()
     {
-        float h = Input.GetAxisRaw("Horizontal");
-        float v = Input.GetAxisRaw("Vertical");
+        Vector2 move = GameInput.Move;
+        float h = move.x;
+        float v = move.y;
 
         Vector3 forward = cameraTransform.forward;
         Vector3 right = cameraTransform.right;
@@ -289,15 +335,16 @@ public class PlayerController : MonoBehaviour
         if (hasInput)
         {
             bool recovering = recoveryTimer > 0f;
-            bool wantsRun = Input.GetButton("Fire3") && Stamina > 0f && !IsDrinking && !IsGuarding && !recovering
+            // Después de un roll corriendo se puede seguir corriendo sin frenar (la recuperación solo frena al roll de caminar).
+            bool wantsRun = (Input.GetKey(runKey) || GameInput.RunHeld) && Stamina > 0f && !IsDrinking && !IsGuarding && (!recovering || rollWasRun)
                             && (!locked || runWhileLockedOn);
             float speed = (wantsRun ? runSpeed : walkSpeed) * SpeedMultiplier;
 
             // Al levantarte del roll avanzas más lento y la velocidad vuelve poco a poco a la normal.
-            if (recovering)
+            if (recovering && !rollWasRun)
             {
                 float progress = 1f - Mathf.Clamp01(recoveryTimer / Mathf.Max(currentRecoveryTime, 0.01f));
-                speed *= Mathf.Lerp(rollRecoverySpeedMultiplier, 1f, progress);
+                speed *= Mathf.Lerp(RecoverySpeedMultiplier, 1f, progress);
             }
             targetVelocity = input * speed;
 
@@ -317,14 +364,14 @@ public class PlayerController : MonoBehaviour
 
         // Acelera al empezar y frena al soltar, en lugar de saltar de 0 a la velocidad máxima.
         float rate = hasInput ? acceleration : deceleration;
-        if (hasInput && exitAccelTimer > 0f) rate = Mathf.Min(rate, rollExitAcceleration);
+        if (hasInput && exitAccelTimer > 0f && !rollWasRun) rate = Mathf.Min(rate, ExitAcceleration);
         if (hasInput && exitAccelTimer > 0f && currentVelocity.sqrMagnitude > 0.01f && targetVelocity.sqrMagnitude > 0.01f)
         {
             // Justo después del roll la velocidad cambia de módulo suavemente, pero la DIRECCIÓN gira
             // rápido hacia donde apuntas, para que no patine hacia donde ibas antes de mover la cámara.
             float mag = Mathf.MoveTowards(currentVelocity.magnitude, targetVelocity.magnitude, rate * Time.deltaTime);
             Vector3 dir = Vector3.RotateTowards(currentVelocity.normalized, targetVelocity.normalized,
-                rollExitTurnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
+                ExitTurnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f);
             currentVelocity = dir * mag;
         }
         else
@@ -348,35 +395,21 @@ public class PlayerController : MonoBehaviour
 
     private void TryStartRoll(Vector3 input)
     {
-        if (!Input.GetKeyDown(rollKey)) return;
+        if (!GameInput.RollDown(rollKey)) return;
         if (IsDrinking) return;
         if (recoveryTimer > 0f) return; // no se puede encadenar otro roll mientras te levantas
         if (Stamina < rollStaminaCost) return;
 
-        // Si venías corriendo, el roll recorre más distancia que si venías caminando.
+        // Qué roll toca: corriendo (normal o deslizado), con la cámara fijada o caminando.
         bool lockedOn = thirdPersonCamera != null && thirdPersonCamera.IsLockedOn;
         bool wasRunning = !lockedOn && currentVelocity.magnitude >= rollRunThreshold;
-        currentRollSpeed = wasRunning ? rollRunSpeed : rollWalkSpeed;
-        currentRollDuration = wasRunning ? rollRunDuration : rollWalkDuration;
-        currentRecoveryTime = wasRunning ? rollRunRecoveryTime : rollRecoveryTime;
         rollWasRun = wasRunning;
+        rollIsAlt = wasRunning && Random.value < slideChance;
 
-        // Con la cámara fijada el roll es siempre el de caminar, pero más corto y rápido.
-        if (lockedOn)
-        {
-            currentRollSpeed = rollLockedSpeed;
-            currentRollDuration = rollLockedDuration;
-            currentRecoveryTime = rollLockedRecoveryTime;
-        }
-
-        // Corriendo: al azar entre el roll normal y el barrido.
-        rollIsAlt = wasRunning && Random.value < rollRunAltChance;
-        if (rollIsAlt)
-        {
-            currentRollSpeed = rollRunAltSpeed;
-            currentRollDuration = rollRunAltDuration;
-            currentRecoveryTime = rollRunAltRecoveryTime;
-        }
+        RollSettings pick = rollIsAlt ? rollSlide : wasRunning ? rollRun : lockedOn ? rollLocked : rollWalk;
+        currentRollDistance = pick.distance;
+        currentRollDuration = pick.duration;
+        currentRecoveryTime = wasRunning ? 0f : (lockedOn ? lockedRollRecovery : rollWalkRecovery);
 
         lockedRollKind = LockedRollKind.None;
 
@@ -397,20 +430,20 @@ public class PlayerController : MonoBehaviour
             {
                 lockedRollKind = LockedRollKind.Back;
                 lockedRollDirection = -toTarget;
-                currentRollSpeed = rollBackSpeed;
-                currentRollDuration = rollBackDuration;
+                currentRollDistance = rollBack.distance;
+                currentRollDuration = rollBack.duration;
             }
             else if (Mathf.Abs(lx) > Mathf.Abs(lz))
             {
                 lockedRollKind = lx > 0f ? LockedRollKind.Right : LockedRollKind.Left;
                 lockedRollDirection = lx > 0f ? right : -right;
-                currentRollSpeed = rollSideSpeed;
-                currentRollDuration = rollSideDuration;
+                currentRollDistance = rollSide.distance;
+                currentRollDuration = rollSide.duration;
             }
 
             if (lockedRollKind != LockedRollKind.None)
             {
-                currentRecoveryTime = rollLockedDirectionalRecovery;
+                currentRecoveryTime = lockedRollRecovery;
                 rollWasRun = false;
                 rollIsAlt = false;
             }
@@ -436,17 +469,22 @@ public class PlayerController : MonoBehaviour
         rollTimer -= Time.deltaTime;
 
         float progress = 1f - Mathf.Clamp01(rollTimer / Mathf.Max(currentRollDuration, 0.01f));
-        float speed = currentRollSpeed * Mathf.Max(0f, rollSpeedCurve.Evaluate(progress));
+        float baseSpeed = currentRollDistance / Mathf.Max(currentRollDuration, 0.01f);
+        float speed = baseSpeed * Mathf.Max(0f, rollSpeedCurve.Evaluate(progress)) / curveIntegral;
         controller.Move(rollDirection * speed * Time.deltaTime);
 
         if (rollTimer <= 0f)
         {
             recoveryTimer = currentRecoveryTime; // empieza a levantarse (0 = sin recuperación)
-            exitAccelTimer = rollExitAccelTime;  // la velocidad cambia suave después del roll
+            exitAccelTimer = ExitAccelTime;  // la velocidad cambia suave después del roll
 
             // Si el roll fue corriendo, sigues con parte del impulso en vez de frenar en seco.
-            if (rollWasRun && rollRunKeepsMomentum)
-                currentVelocity = rollDirection * Mathf.Min(speed, runSpeed);
+            if (rollWasRun)
+            {
+                // Si sigues manteniendo correr, sales del roll ya a velocidad de correr (sin frenazo).
+                bool keepRunning = Input.GetKey(runKey) || GameInput.RunHeld;
+                currentVelocity = rollDirection * (keepRunning ? runSpeed * SpeedMultiplier : Mathf.Min(speed, runSpeed));
+            }
         }
     }
 

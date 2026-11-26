@@ -42,6 +42,10 @@ public class RunEffects : MonoBehaviour
     [SerializeField] private float fovSmoothSpeed = 4f;
     [Tooltip("Grados extra de FOV mientras haces un roll corriendo (se suman a Run Fov Boost). 0 = sin cambio.")]
     [SerializeField] private float rollFovExtra = 6f;
+    [Tooltip("Segundos que se mantiene abierto el FOV extra después de terminar el roll corriendo, antes de empezar a cerrarse.")]
+    [SerializeField] private float rollFovHoldTime = 0.3f;
+    [Tooltip("Qué tan rápido se cierra el FOV al volver a la normalidad (más bajo = se cierra más lento y suave). Al abrirse usa Fov Smooth Speed.")]
+    [SerializeField] private float fovReturnSpeed = 2f;
 
     private CharacterController controller;
     private PlayerController player;
@@ -53,6 +57,7 @@ public class RunEffects : MonoBehaviour
     private bool wasSliding;
     private float baseFov;
     private bool fovReady;
+    private float rollFovUntil;
 
     private void Awake()
     {
@@ -115,8 +120,13 @@ public class RunEffects : MonoBehaviour
 
         if (fovEnabled && fovReady && targetCamera != null)
         {
-            float targetFov = baseFov + (running ? runFovBoost : 0f) + (rolling && running ? rollFovExtra : 0f);
-            targetCamera.fieldOfView = Mathf.Lerp(targetCamera.fieldOfView, targetFov, fovSmoothSpeed * dt);
+            // El FOV extra del roll se mantiene un momento después de terminarlo antes de cerrarse.
+            if (rolling && running) rollFovUntil = Time.time + rollFovHoldTime;
+            bool rollExtra = (rolling && running) || Time.time < rollFovUntil;
+
+            float targetFov = baseFov + (running ? runFovBoost : 0f) + (rollExtra ? rollFovExtra : 0f);
+            float lerpSpeed = targetFov < targetCamera.fieldOfView ? fovReturnSpeed : fovSmoothSpeed;
+            targetCamera.fieldOfView = Mathf.Lerp(targetCamera.fieldOfView, targetFov, lerpSpeed * dt);
         }
     }
 

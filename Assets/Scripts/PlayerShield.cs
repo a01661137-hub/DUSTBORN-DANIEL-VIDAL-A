@@ -12,7 +12,8 @@ public enum HitOutcome { Hit, Blocked, Parried, GuardBroken }
 public class PlayerShield : MonoBehaviour
 {
     [Header("Controles")]
-    [SerializeField] private KeyCode guardKey = KeyCode.F;
+    [Tooltip("Clic derecho por defecto. Si ya tenías el script en la escena, cámbialo a mano en el Inspector (Guard Key).")]
+    [SerializeField] private KeyCode guardKey = KeyCode.Mouse1; // Mouse1 = clic derecho
 
     [Header("Bloqueo")]
     [SerializeField] private float guardAngle = 140f; // arco frontal que protege el escudo
@@ -20,6 +21,15 @@ public class PlayerShield : MonoBehaviour
     [SerializeField] private float staminaPerDamage = 1f; // stamina gastada por cada punto de daño bloqueado
     [SerializeField, Range(0.1f, 1f)] private float guardMoveMultiplier = 0.6f;
     [SerializeField] private float guardBreakLockTime = 1.2f; // tiempo sin poder usar el escudo tras romperse
+
+    [Tooltip("Al bloquear un golpe, el escudo se baja y Roach queda aturdido este tiempo (no puede moverse, atacar ni guardar). 0 = no interrumpe.")]
+    [SerializeField] private float blockStunDuration = 0.35f;
+
+    [Header("Stamina del escudo")]
+    [Tooltip("Stamina que cuesta subir el escudo (cada vez que lo pulsas). Si no tienes tanta, no se levanta.")]
+    [SerializeField] private float guardStartStaminaCost = 5f;
+    [Tooltip("Stamina que se va por segundo mientras lo mantienes. 0 = no se gasta. Sube el número para que se vacíe más rápido.")]
+    [SerializeField] private float guardStaminaPerSecond = 8f;
 
     [Header("Parry")]
     [SerializeField] private float parryWindow = 0.25f;   // tiempo tras pulsar en el que el golpe se parrea
@@ -43,6 +53,10 @@ public class PlayerShield : MonoBehaviour
     private Color flashColor;
 
     public bool IsGuarding { get; private set; }
+
+    // Sube 1 cada vez que bloqueas un golpe (el parry no cuenta). Lo lee PlayerAnimator.
+    public int BlockSerial { get; private set; }
+    public float BlockStunDuration => blockStunDuration;
 
     private void Awake()
     {
@@ -69,10 +83,24 @@ public class PlayerShield : MonoBehaviour
                         && !player.ActionLocked
                         && Time.time >= guardLockedUntil;
 
-        bool wantsGuard = canGuard && Input.GetKey(guardKey);
+        bool wantsGuard = canGuard && GameInput.GuardHeld(guardKey);
 
-        if (wantsGuard && !IsGuarding) StartGuard(Input.GetKeyDown(guardKey));
+        // Subir el escudo cuesta stamina; sin ella no se levanta.
+        if (wantsGuard && !IsGuarding && !player.TryConsumeStamina(guardStartStaminaCost)) wantsGuard = false;
+
+        if (wantsGuard && !IsGuarding) StartGuard(GameInput.GuardDown(guardKey));
         else if (!wantsGuard && IsGuarding) StopGuard();
+
+        // Mantenerlo va vaciando la stamina poco a poco. Si se acaba, el escudo se baja.
+        if (IsGuarding && guardStaminaPerSecond > 0f)
+        {
+            if (!player.TryConsumeStamina(guardStaminaPerSecond * Time.deltaTime))
+            {
+                player.TryConsumeStamina(player.Stamina);
+                guardLockedUntil = Time.time + guardBreakLockTime;
+                StopGuard();
+            }
+        }
 
         if (IsGuarding) UpdateVisual();
     }
@@ -91,6 +119,12 @@ public class PlayerShield : MonoBehaviour
         }
 
         if (shieldVisual != null) shieldVisual.SetActive(true);
+    }
+
+    /// <summary>Baja el escudo de golpe (lo usa PlayerCombat al atacar mientras guardas).</summary>
+    public void CancelGuard()
+    {
+        if (IsGuarding) StopGuard();
     }
 
     private void StopGuard()
@@ -131,7 +165,15 @@ public class PlayerShield : MonoBehaviour
         if (player.TryConsumeStamina(staminaCost))
         {
             finalDamage = damage * (1f - blockDamageReduction);
+            BlockSerial++;
             Flash(blockHitColor, 0.12f);
+
+            // El golpe interrumpe el escudo: se baja y no puedes moverte, atacar ni guardar un momento.
+            if (blockStunDuration > 0f)
+            {
+                player.StartStun(blockStunDuration);
+                StopGuard();
+            }
             return HitOutcome.Blocked;
         }
 

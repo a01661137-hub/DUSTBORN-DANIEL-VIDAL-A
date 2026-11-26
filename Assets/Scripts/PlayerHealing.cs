@@ -40,7 +40,7 @@ public class PlayerHealing : MonoBehaviour
 
     private void Update()
     {
-        if (IsDrinking || !Input.GetKeyDown(healKey)) return;
+        if (IsDrinking || !GameInput.HealDown(healKey)) return;
         if (!CanDrink()) return;
 
         StartCoroutine(DrinkRoutine());

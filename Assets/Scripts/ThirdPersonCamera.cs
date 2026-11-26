@@ -18,6 +18,8 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float minPitch = -20f;
     [SerializeField] private float maxPitch = 60f;
     [SerializeField] private bool invertY = false;
+    [Tooltip("Velocidad de giro de la cámara con el stick derecho del mando (grados por segundo).")]
+    [SerializeField] private float gamepadLookSpeed = 180f;
 
     [Header("Colisión")]
     [SerializeField] private LayerMask obstacleMask = ~0;
@@ -26,8 +28,10 @@ public class ThirdPersonCamera : MonoBehaviour
 
     [Header("Lock-on")]
     [SerializeField] private KeyCode lockOnKey = KeyCode.Q;
-    [SerializeField] private float lockOnRange = 20f;
-    [SerializeField] private float lockOnBreakRange = 25f;
+    [Tooltip("Distancia máxima a la que se puede fijar la cámara a un enemigo. Si el jefe está más lejos que esto, no se fija.")]
+    [SerializeField] private float lockOnRange = 40f;
+    [Tooltip("Si el enemigo fijado se aleja más que esto, la cámara se suelta. Debe ser mayor que Lock On Range.")]
+    [SerializeField] private float lockOnBreakRange = 50f;
     [SerializeField] private float lockOnMaxAngle = 70f;
     [SerializeField] private float lockOnTurnSpeed = 8f;
     [SerializeField] private float lockOnPitch = 18f;
@@ -36,6 +40,15 @@ public class ThirdPersonCamera : MonoBehaviour
     [Tooltip("Metros extra que se aleja la cámara cuando está fijada (para que quepa un jefe grande).")]
     [SerializeField] private float lockOnExtraDistance = 1.5f;
 
+    [Header("Derribo")]
+    [Tooltip("Mientras Roach está derribado, la cámara no se puede mover (ni con el mouse ni siguiendo al enemigo fijado).")]
+    [SerializeField] private bool freezeOnKnockdown = true;
+    [Tooltip("Marcado: la cámara sigue quieta también mientras Roach se levanta y se libera cuando termina. Desmarcado: se libera en cuanto empieza la animación de levantarse.")]
+    [SerializeField] private bool freezeDuringGetUp = true;
+    [Tooltip("Si la cámara estaba fijada a un enemigo cuando te derriban, se suelta en ese momento.")]
+    [SerializeField] private bool releaseLockOnKnockdown = true;
+
+    private PlayerController playerController;
     private float yaw;
     private float pitch;
     private Vector3 pivotPosition;
@@ -47,8 +60,18 @@ public class ThirdPersonCamera : MonoBehaviour
     private float shakeTotal = 1f;
     private float shakeMagnitude;
 
+    // La cámara no gira mientras Roach está en el suelo (derribo y, si se elige, también al levantarse).
+    private bool CameraFrozen => freezeOnKnockdown && playerController != null && playerController.IsKnockedDown
+                                 && (freezeDuringGetUp || !playerController.IsGettingUp);
+
     public bool IsLockedOn => lockedTarget != null;
     public Vector3 LockedAimPosition => lockedTarget != null ? lockedTarget.AimPosition : Vector3.zero;
+
+    /// <summary>Suelta el lock-on (lo usa el jefe en la embestida y al golpearte). La cámara queda libre y se puede volver a fijar con Q.</summary>
+    public void ReleaseLockOn()
+    {
+        lockedTarget = null;
+    }
 
     /// <summary>Sacude la cámara un momento (por ejemplo al recibir un golpe).</summary>
     public void Shake(float duration, float magnitude)
@@ -65,7 +88,10 @@ public class ThirdPersonCamera : MonoBehaviour
         pitch = Mathf.DeltaAngle(0f, angles.x);
 
         if (target != null)
+        {
             pivotPosition = target.position + pivotOffset;
+            playerController = target.GetComponentInParent<PlayerController>();
+        }
 
         SetCursorLocked(true);
     }
@@ -86,7 +112,13 @@ public class ThirdPersonCamera : MonoBehaviour
         pivotPosition = Vector3.SmoothDamp(
             pivotPosition, target.position + pivotOffset, ref pivotVelocity, followSmoothTime);
 
-        if (lockedTarget != null)
+        // Derribado: la cámara se queda como está (sigue a Roach pero no gira).
+        if (CameraFrozen)
+        {
+            // Si estaba fijada al enemigo, se suelta en el momento del golpe. Yaw y pitch no cambian.
+            if (releaseLockOnKnockdown && lockedTarget != null) lockedTarget = null;
+        }
+        else if (lockedTarget != null)
             UpdateLockedRotation();
         else
             UpdateFreeRotation();
@@ -123,6 +155,10 @@ public class ThirdPersonCamera : MonoBehaviour
 
         yaw += Input.GetAxis("Mouse X") * mouseSensitivity;
         pitch -= Input.GetAxis("Mouse Y") * mouseSensitivity * (invertY ? -1f : 1f);
+
+        Vector2 stick = GameInput.LookStick;
+        yaw += stick.x * gamepadLookSpeed * Time.deltaTime;
+        pitch -= stick.y * gamepadLookSpeed * Time.deltaTime * (invertY ? -1f : 1f);
         pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
     }
 
@@ -151,8 +187,9 @@ public class ThirdPersonCamera : MonoBehaviour
     private void HandleLockOnInput()
     {
         if (target == null) return;
+        if (CameraFrozen) return; // no se puede fijar ni soltar la cámara con Roach en el suelo
 
-        if (Input.GetKeyDown(lockOnKey) || Input.GetKeyDown(KeyCode.Mouse2))
+        if (GameInput.LockOnDown(lockOnKey))
             lockedTarget = lockedTarget != null ? null : FindBestTarget();
 
         // Soltar el lock-on si el enemigo murió, se desactivó o se alejó demasiado.

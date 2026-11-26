@@ -10,89 +10,120 @@ public class PlayerAnimator : MonoBehaviour
     [Header("Referencias")]
     [SerializeField] private Animator animator; // el Animator del modelo (si lo dejas vacío, lo busca en los hijos)
 
-    [Header("Parámetro del Animator")]
-    [SerializeField] private string speedParameter = "Speed"; // nombre del parámetro Float en el Animator
-    [SerializeField] private float dampTime = 0.1f;           // suaviza el cambio entre quieto y caminando
+    [Header("Caminar y correr (Blend Tree)")]
+    [Tooltip("Suaviza el cambio entre quieto, caminando y corriendo.")]
+    [SerializeField] private float dampTime = 0.1f;
+    [Tooltip("Velocidad de la animación al caminar (1 = normal).")]
+    [SerializeField] private float walkAnimSpeed = 1f;
+    [Tooltip("Velocidad de la animación al correr (baja el número si se ve muy rápida).")]
+    [SerializeField] private float runAnimSpeed = 0.7f;
+    [Tooltip("Tu Walk Speed del PlayerController.")]
+    [SerializeField] private float walkSpeedReference = 3f;
+    [Tooltip("Tu Run Speed del PlayerController.")]
+    [SerializeField] private float runSpeedReference = 6f;
 
-    [Header("Cámara fijada (lock-on): pose de pelea")]
-    [Tooltip("Estado del Animator para la pose de pelea quieto.")]
-    [SerializeField] private string stanceIdleState = "StanceIdle";
-    [SerializeField] private string stanceForwardState = "StanceForward";
-    [SerializeField] private string stanceBackState = "StanceBack";
-    [SerializeField] private string stanceLeftState = "StanceLeft";
-    [SerializeField] private string stanceRightState = "StanceRight";
-    [Tooltip("Estado al que se vuelve al soltar la cámara (tu Blend Tree de caminar y correr).")]
-    [SerializeField] private string locomotionStateName = "Locomotion";
+    [Header("Cámara fijada: pose de pelea")]
     [SerializeField] private float stanceCrossFade = 0.15f;
-    [Tooltip("Duración de la mezcla al terminar un roll, un derribo o levantarte (reemplaza la Transition Duration de las flechas de salida).")]
-    [SerializeField] private float exitCrossFade = 0.25f;
-    [Tooltip("Mezcla al terminar SOLO el roll de caminar (hacia idle, caminar o la guardia). Más bajo = transición más rápida.")]
-    [SerializeField] private float rollWalkExitCrossFade = 0.12f;
-    [Tooltip("Déjalo apagado si tu StanceIdle es una animación idle real que se repite. Enciéndelo solo para congelar una pose.")]
-    [SerializeField] private bool freezeStanceIdle = false;
-    [Tooltip("Velocidad de reproducción al caminar con la cámara fijada (adelante, atrás y lados). 1 = normal, más = más rápido.")]
+    [Tooltip("Velocidad de reproducción al caminar con la cámara fijada.")]
     [SerializeField] private float stanceMoveAnimSpeed = 1.4f;
     [Tooltip("Tiempo mínimo antes de cambiar de dirección, para que no parpadee entre animaciones.")]
     [SerializeField] private float stanceMinHold = 0.15f;
 
-    [Header("Si NO tienes animación de quieto (solo caminar)")]
-    [SerializeField] private bool freezeWhenStopped = false;  // congela la pose cuando no te mueves
-
-    [Header("Velocidad de la animación (con Blend Tree de caminar y correr)")]
-    [SerializeField] private float walkAnimSpeed = 1f;     // velocidad de la animación al caminar (1 = normal, menos = más lenta)
-    [SerializeField] private float runAnimSpeed = 0.7f;    // velocidad de la animación al correr (baja el número si se ve muy rápida)
-    [SerializeField] private float walkSpeedReference = 3f; // tu Walk Speed del PlayerController
-    [SerializeField] private float runSpeedReference = 6f;  // tu Run Speed del PlayerController
-
-    [Header("Si solo tienes animación de caminar")]
-    [SerializeField] private bool scalePlaybackWithSpeed = false; // acelera la animación de caminar al correr
-    [SerializeField] private float referenceSpeed = 3f;          // velocidad a la que la animación se ve natural (tu Walk Speed)
-    [SerializeField] private float maxPlaybackSpeed = 1.8f;
-
-    [Header("Esquivar (Roll)")]
-    [SerializeField] private string rollWalkStateName = "RollWalk"; // estado del Animator para rodar caminando
-    [SerializeField] private string rollRunStateName = "RollRun";   // estado del Animator para rodar corriendo
-    [SerializeField] private string rollRunAltStateName = "RollRunAlt"; // estado del Animator para el barrido
+    [Header("Rolls: transiciones")]
+    [Tooltip("Mezcla al empezar cualquier roll.")]
     [SerializeField] private float rollCrossFade = 0.08f;
-    [Tooltip("Grados que se gira el modelo poco a poco durante el roll caminando para compensar el giro del clip. Si el clip gira a la izquierda, prueba valores positivos (a la derecha); si se pasa, negativos.")]
+    [Tooltip("Mezcla al terminar el ROLL NORMAL corriendo, hacia seguir corriendo. Más bajo = más rápida.")]
+    [SerializeField] private float rollRunExitCrossFade = 0.25f;
+    [Tooltip("Mezcla al terminar el DESLIZADO corriendo, hacia seguir corriendo. Más bajo = más rápida.")]
+    [SerializeField] private float rollSlideExitCrossFade = 0.25f;
+    [Tooltip("Mezcla al terminar el roll de caminar o con la cámara fijada.")]
+    [SerializeField] private float rollWalkExitCrossFade = 0.12f;
+
+    [Header("Rolls: compensación de giro (avanzado, déjalo en 0 si no lo usas)")]
+    [Tooltip("Grados que se gira el modelo durante el roll caminando para compensar el giro del clip.")]
     [SerializeField] private float rollWalkYawCompensation = 0f;
-    [Tooltip("Lo mismo para el roll corriendo.")]
     [SerializeField] private float rollRunYawCompensation = 0f;
-    [Tooltip("Compensación de giro para el barrido.")]
     [SerializeField] private float rollRunAltYawCompensation = 0f;
-    [Tooltip("Segundos que tarda en soltarse la compensación al terminar el roll. Iguala la Transition Duration de la flecha RollWalk > Locomotion (0.15 a 0.25).")]
+    [Tooltip("Segundos que tarda en soltarse la compensación al terminar el roll.")]
     [SerializeField] private float rollYawReleaseTime = 0.2f;
 
-    [Header("Cámara fijada: esquive hacia atrás y de lado")]
-    [SerializeField] private string rollBackStateName = "RollBack";
-    [SerializeField] private string rollSideLeftStateName = "RollSideLeft";
-    [SerializeField] private string rollSideRightStateName = "RollSideRight";
-
     [Header("Ataque")]
-    [SerializeField] private string attackLightStateName = "AttackLight";
-    [Tooltip("Si no existe este estado, el ataque pesado usa la animación del ligero.")]
-    [SerializeField] private string attackHeavyStateName = "AttackHeavy";
     [SerializeField] private float attackCrossFade = 0.08f;
     [Tooltip("Mezcla al terminar el ataque hacia caminar o la guardia.")]
     [SerializeField] private float attackExitCrossFade = 0.15f;
 
-    [Header("Derribo (Embestida y Barrido del jefe)")]
-    [SerializeField] private string knockdownStateName = "Knockdown"; // nombre del estado en el Animator
-    [SerializeField] private float knockdownCrossFade = 0.05f;
-    [SerializeField] private string getUpStateName = "GetUp"; // estado de la animación de levantarse
-    [SerializeField] private float getUpCrossFade = 0.1f;
+    [Header("Derribo")]
+    [Tooltip("Mezcla al terminar el derribo o al levantarte.")]
+    [SerializeField] private float exitCrossFade = 0.25f;
 
-    [Header("Diagnóstico")]
-    [Tooltip("Escribe en la Console qué animación se reproduce al rodar. Apágalo cuando todo funcione.")]
-    [SerializeField] private bool debugLogs = false;
-    [SerializeField] private float measuredSpeed;   // velocidad real de ROACH en metros por segundo
-    [SerializeField] private float appliedAnimSpeed; // velocidad de reproducción que se le está dando a la animación
+    [Header("Escudo")]
+    [Tooltip("Qué tan rápido se mezcla con la animación del escudo al pulsarlo. Más bajo = el escudo aparece más rápido.")]
+    [SerializeField] private float guardCrossFade = 0.06f;
+    [Tooltip("Velocidad de la animación del escudo. 1 = normal, 1.5 = un 50% más rápida.")]
+    [SerializeField, Min(0.1f)] private float guardAnimSpeed = 1.5f;
+    [Tooltip("Segundos del inicio del clip que se saltan, para que el escudo llegue arriba antes.")]
+    [SerializeField, Min(0f)] private float guardSkipSeconds = 0f;
+    [Tooltip("Mezcla al soltar el escudo, hacia caminar o la pose de pelea.")]
+    [SerializeField] private float guardExitCrossFade = 0.2f;
+
+    [Header("Escudo: solo los brazos (capa con máscara)")]
+    [Tooltip("Marcado: si el Animator tiene la capa de abajo con un estado 'Guard', el escudo anima SOLO los brazos; piernas, torso y cabeza siguen con la pose de pelea o caminar. Si la capa no existe, se usa la animación de cuerpo completo como antes. Desmárcalo para volver a lo anterior.")]
+    [SerializeField] private bool useGuardArmsLayer = true;
+    [Tooltip("Nombre exacto de la capa en la ventana Animator (pestaña Layers).")]
+    [SerializeField] private string guardLayerName = "Guard Layer";
+    [Tooltip("Segundos que tardan los brazos en mezclarse al subir o bajar el escudo.")]
+    [SerializeField] private float guardLayerBlendTime = 0.1f;
+    [Tooltip("Capa opcional con máscara de SOLO cabeza y torso, para los pasos de lado con el escudo arriba y la cámara fijada: la Base Layer da las piernas (estados GuardStepLeft/Right) y esta capa pone encima el torso y la cabeza de la pose de locked idle. Debe tener un estado StanceIdle con la animación de locked idle.")]
+    [SerializeField] private string guardTorsoLayerName = "Guard Torso";
+    [Tooltip("Marcado: con la cámara fijada y SIN escudo, los pasos de lado también usan GuardStepLeft/Right (piernas) con el torso y la cabeza de la pose de locked idle. Desmarcado: usan StanceLeft/StanceRight como antes.")]
+    [SerializeField] private bool sideStepLegsWithoutShield = true;
+    [Tooltip("Marcado: al subir el escudo SIN cámara fijada, piernas y torso usan la misma pose de pelea que con la cámara fijada (quieto y caminando hacia adelante). Desmarcado: usan caminar normal.")]
+    [SerializeField] private bool guardUsesStancePose = true;
+
+    // ---- Nombres de los estados del Animator (Base Layer). Si alguno se llama distinto en tu Animator, cámbialo aquí. ----
+    private const string SpeedParameter = "Speed";
+    private const string LocomotionState = "Locomotion";
+    private const string StanceIdleState = "StanceIdle";
+    private const string StanceForwardState = "StanceForward";
+    private const string StanceBackState = "StanceBack";
+    private const string StanceLeftState = "StanceLeft";
+    private const string StanceRightState = "StanceRight";
+    private const string GuardStepLeftState = "GuardStepLeft";   // opcional: pasos hacia la izquierda con el escudo arriba
+    private const string GuardStepRightState = "GuardStepRight"; // opcional: pasos hacia la derecha con el escudo arriba
+    private const string RollRunState = "RollRun";
+    private const string RollSlideState = "RollRunAlt";
+    private const string RollWalkState = "RollWalk"; // opcional: si no existe, el roll de caminar usa RollRun
+    private const string RollBackState = "RollBack";
+    private const string RollSideLeftState = "RollSideLeft";
+    private const string RollSideRightState = "RollSideRight";
+    private const string AttackLightState = "AttackLight";
+    private const string AttackLight2State = "AttackLight2";
+    private const string AttackLight3State = "AttackLight3";
+    private const string KnockdownState = "Knockdown";
+    private const string GetUpState = "GetUp";
+    private const string KnockdownZarpazoState = "KnockdownZarpazo"; // opcional
+    private const string GetUpZarpazoState = "GetUpZarpazo";         // opcional
+    private const string GuardState = "Guard";
+    private const string GuardHitState = "GuardHit";
+    private const float KnockdownCrossFade = 0.05f;
+    private const float GetUpCrossFade = 0.1f;
+    private const float GuardHitCrossFade = 0.04f;
 
     private int speedHash;
     private bool hasSpeedParameter;
     private int defaultStateHash; // estado inicial del Animator (tu Locomotion), por si el nombre no coincide
     private string currentRollStateName;
     private bool currentRollIsLocked;
+    private float rollExitFade;      // mezcla de salida del roll en curso
+    private bool hasWalkRollState;
+    private bool hasGuardStepStates;
+    private int lastStanceMode;        // 0 = normal, 1 = pasos de escudo en la Base Layer, 2 = capa de piernas
+    private int guardTorsoLayerIndex = -1;
+    private float guardTorsoWeight;
+    private bool guardTorsoActive;
+    private int guardLayerIndex = -1;   // -1 = no hay capa de brazos: el escudo usa el cuerpo completo
+    private bool guardLayerActive;
+    private float guardLayerWeight;
     private float exitFade = 0.25f; // mezcla que se usa al salir del estado especial que acaba de terminar
     private PlayerCombat combat;
     private int lastAttackSerial;
@@ -105,6 +136,14 @@ public class PlayerAnimator : MonoBehaviour
     private Vector3 lastPosition;
 
     private PlayerController player;
+    private PlayerShield shield;
+    private bool guardAnimAvailable;
+    private bool guardHitAnimAvailable;
+    private int lastBlockSerial;
+    private float guardHitUntil;
+    private float guardHitClipSpeed = 1f;
+    private string currentKnockdownState;
+    private string currentGetUpState;
     private bool wasRolling;
     private bool wasKnockedDown;
     private bool wasGettingUp;
@@ -126,6 +165,7 @@ public class PlayerAnimator : MonoBehaviour
     {
         player = GetComponent<PlayerController>();
         combat = GetComponent<PlayerCombat>();
+        shield = GetComponent<PlayerShield>();
         if (animator == null) animator = GetComponentInChildren<Animator>();
 
         if (animator == null)
@@ -141,6 +181,17 @@ public class PlayerAnimator : MonoBehaviour
 
         ValidateStates();
 
+        currentKnockdownState = KnockdownState;
+        currentGetUpState = GetUpState;
+        SetupGuardLayer();
+        SetupGuardTorsoLayer();
+        hasGuardStepStates = animator.HasState(0, Animator.StringToHash(GuardStepLeftState))
+                             && animator.HasState(0, Animator.StringToHash(GuardStepRightState));
+        hasWalkRollState = animator.HasState(0, Animator.StringToHash(RollWalkState));
+        guardAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardState));
+        guardHitAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardHitState));
+        if (shield != null) lastBlockSerial = shield.BlockSerial;
+
         // Solo se rota el modelo (el hijo con el Animator), nunca el objeto raíz ROACH.
         if (animator.transform != transform)
         {
@@ -148,7 +199,7 @@ public class PlayerAnimator : MonoBehaviour
             modelBaseRotation = modelTransform.localRotation;
         }
 
-        speedHash = Animator.StringToHash(speedParameter);
+        speedHash = Animator.StringToHash(SpeedParameter);
         foreach (AnimatorControllerParameter p in animator.parameters)
         {
             if (p.nameHash == speedHash && p.type == AnimatorControllerParameterType.Float)
@@ -160,7 +211,7 @@ public class PlayerAnimator : MonoBehaviour
 
         if (!hasSpeedParameter)
         {
-            Debug.LogWarning("PlayerAnimator: el Animator no tiene un parámetro Float llamado '" + speedParameter +
+            Debug.LogWarning("PlayerAnimator: el Animator no tiene un parámetro Float llamado '" + SpeedParameter +
                              "'. Créalo en la ventana Animator > Parameters.", this);
         }
 
@@ -173,6 +224,9 @@ public class PlayerAnimator : MonoBehaviour
     {
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
+
+        UpdateGuardLayer(dt);
+        UpdateGuardTorsoLayer(dt);
 
         // El primer estado que se reproduce es el inicial del Animator (Locomotion).
         if (defaultStateHash == 0)
@@ -197,7 +251,12 @@ public class PlayerAnimator : MonoBehaviour
                 yawReleaseStart = -1f;
             }
 
-            animator.CrossFadeInFixedTime(knockdownStateName, knockdownCrossFade, 0, 0f);
+            // El Zarpazo tiene su propia animación; si no existe se usa la del derribo normal.
+            bool zarpazo = player.CurrentKnockdownKind == PlayerController.KnockdownKind.Zarpazo;
+            currentKnockdownState = zarpazo ? ResolveState(KnockdownZarpazoState, KnockdownState) : KnockdownState;
+            currentGetUpState = zarpazo ? ResolveState(GetUpZarpazoState, GetUpState) : GetUpState;
+
+            animator.CrossFadeInFixedTime(currentKnockdownState, KnockdownCrossFade, 0, 0f);
             knockdownClipSpeed = MeasureClipSpeed(player.KnockdownDuration);
         }
         wasKnockedDown = knockedDown;
@@ -206,7 +265,7 @@ public class PlayerAnimator : MonoBehaviour
         bool gettingUp = knockedDown && player.IsGettingUp;
         if (gettingUp && !wasGettingUp)
         {
-            animator.CrossFadeInFixedTime(getUpStateName, getUpCrossFade, 0, 0f);
+            animator.CrossFadeInFixedTime(currentGetUpState, GetUpCrossFade, 0, 0f);
             getUpClipSpeed = MeasureClipSpeed(player.GetUpDuration);
         }
         wasGettingUp = gettingUp;
@@ -216,10 +275,8 @@ public class PlayerAnimator : MonoBehaviour
             stance = StanceState.None; // al terminar se vuelve a elegir la pose de pelea
             exitPending = true;
             exitFade = exitCrossFade;
-            if (gettingUp) HoldState(getUpStateName, 0.99f);
+            if (gettingUp) HoldState(currentGetUpState, 0.99f);
             animator.speed = gettingUp ? getUpClipSpeed : knockdownClipSpeed;
-            measuredSpeed = speed;
-            appliedAnimSpeed = animator.speed;
             return; // mientras estás en el suelo no se toca el Blend Tree
         }
 
@@ -227,22 +284,25 @@ public class PlayerAnimator : MonoBehaviour
         bool rolling = player != null && player.IsRolling;
         if (rolling && !wasRolling)
         {
-            // PlayerController decide qué roll toca (caminando, corriendo o barrido).
+            // PlayerController decide qué roll toca (corriendo, deslizado, caminando o con la cámara fijada).
             bool isRun = player.CurrentRollIsRun;
             bool isAlt = player.CurrentRollIsAlt;
-            string stateName = isAlt ? rollRunAltStateName : (isRun ? rollRunStateName : rollWalkStateName);
+            string stateName = isAlt ? RollSlideState
+                : isRun ? RollRunState
+                : (hasWalkRollState ? RollWalkState : RollRunState);
 
             // Con la cámara fijada: hacia atrás o de lado.
             PlayerController.LockedRollKind lockedKind = player.CurrentLockedRoll;
-            if (lockedKind == PlayerController.LockedRollKind.Back) stateName = rollBackStateName;
-            else if (lockedKind == PlayerController.LockedRollKind.Left) stateName = rollSideLeftStateName;
-            else if (lockedKind == PlayerController.LockedRollKind.Right) stateName = rollSideRightStateName;
+            if (lockedKind == PlayerController.LockedRollKind.Back) stateName = RollBackState;
+            else if (lockedKind == PlayerController.LockedRollKind.Left) stateName = RollSideLeftState;
+            else if (lockedKind == PlayerController.LockedRollKind.Right) stateName = RollSideRightState;
             currentRollIsLocked = lockedKind != PlayerController.LockedRollKind.None;
 
             currentRollStateName = stateName;
-            if (debugLogs)
-                Debug.Log("[PlayerAnimator] Roll: tipo=" + lockedKind + " bloqueado=" + player.IsLockedOn +
-                          " estado='" + stateName + "' existe=" + animator.HasState(0, Animator.StringToHash(stateName)));
+            rollExitFade = currentRollIsLocked ? rollWalkExitCrossFade
+                : isAlt ? rollSlideExitCrossFade
+                : isRun ? rollRunExitCrossFade
+                : rollWalkExitCrossFade;
             animator.CrossFadeInFixedTime(stateName, rollCrossFade, 0, 0f);
             rollClipSpeed = MeasureRollClipSpeed();
 
@@ -289,12 +349,9 @@ public class PlayerAnimator : MonoBehaviour
         {
             stance = StanceState.None; // al terminar se vuelve a elegir la pose de pelea
             exitPending = true;
-            exitFade = (currentRollIsLocked || currentRollStateName == rollWalkStateName)
-                ? rollWalkExitCrossFade : exitCrossFade;
+            exitFade = rollExitFade;
             HoldState(currentRollStateName, Mathf.Clamp01((Time.time - rollStartTime) / rollTotalTime));
             animator.speed = rollClipSpeed;
-            measuredSpeed = speed;
-            appliedAnimSpeed = animator.speed;
             return; // mientras ruedas no se toca el Blend Tree
         }
 
@@ -304,16 +361,15 @@ public class PlayerAnimator : MonoBehaviour
         {
             lastAttackSerial = combat.AttackSerial;
 
-            string attackState = attackLightStateName;
-            if (combat.CurrentAttackIsHeavy && animator.HasState(0, Animator.StringToHash(attackHeavyStateName)))
-                attackState = attackHeavyStateName;
+            string attackState = AttackLightState;
+            if (combat.CurrentComboStep == 1 && animator.HasState(0, Animator.StringToHash(AttackLight2State)))
+                attackState = AttackLight2State;
+            else if (combat.CurrentComboStep == 2 && animator.HasState(0, Animator.StringToHash(AttackLight3State)))
+                attackState = AttackLight3State;
 
             currentAttackStateName = attackState;
-            if (debugLogs)
-                Debug.Log("[PlayerAnimator] Ataque: pesado=" + combat.CurrentAttackIsHeavy + " estado='" + attackState +
-                          "' existe=" + animator.HasState(0, Animator.StringToHash(attackState)));
             animator.CrossFadeInFixedTime(attackState, attackCrossFade, 0, 0f);
-            attackClipSpeed = MeasureClipSpeed(combat.CurrentAttackDuration);
+            attackClipSpeed = MeasureClipSpeed(combat.CurrentAttackDuration, attackState, 5f);
         }
 
         if (attacking)
@@ -323,8 +379,43 @@ public class PlayerAnimator : MonoBehaviour
             exitFade = attackExitCrossFade;
             HoldState(currentAttackStateName, 0.99f);
             animator.speed = attackClipSpeed;
-            measuredSpeed = speed;
-            appliedAnimSpeed = animator.speed;
+            return;
+        }
+
+        // Escudo: sostener F reproduce la guardia; un golpe con el escudo arriba, la reacción.
+        bool blockedNow = shield != null && shield.BlockSerial != lastBlockSerial;
+        if (blockedNow) lastBlockSerial = shield.BlockSerial;
+
+        // Golpe bloqueado: el escudo se baja y Roach hace la reacción mientras dura el aturdimiento del bloqueo.
+        float hitDuration = shield != null ? shield.BlockStunDuration : 0.35f;
+        if (blockedNow && guardHitAnimAvailable)
+        {
+            guardHitUntil = Time.time + hitDuration;
+            animator.CrossFadeInFixedTime(GuardHitState, GuardHitCrossFade, 0, 0f);
+            guardHitClipSpeed = MeasureClipSpeed(hitDuration);
+        }
+
+        if (guardHitAnimAvailable && Time.time < guardHitUntil)
+        {
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = guardExitCrossFade;
+            HoldState(GuardHitState, 0.99f);
+            animator.speed = guardHitClipSpeed;
+            return;
+        }
+
+        bool guarding = guardLayerIndex < 0 && shield != null && shield.IsGuarding && guardAnimAvailable;
+        if (guarding)
+        {
+            // Entra a la guardia al pulsar el escudo (también al volver tras el aturdimiento).
+            if (!IsInState(GuardState))
+                animator.CrossFadeInFixedTime(GuardState, guardCrossFade, 0, guardSkipSeconds);
+
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = guardExitCrossFade;
+            animator.speed = guardAnimSpeed;
             return;
         }
 
@@ -336,25 +427,104 @@ public class PlayerAnimator : MonoBehaviour
 
         bool moving = speed > 0.1f;
 
-        if (freezeWhenStopped)
-        {
-            animator.speed = moving ? PlaybackSpeed(speed) : 0f;
-        }
-        else
-        {
-            animator.speed = moving ? PlaybackSpeed(speed) : 1f;
-        }
+        animator.speed = moving ? PlaybackSpeed(speed) : 1f;
 
         // Caminar con la cámara fijada: velocidad propia de las poses de guardia.
         if (moving && stance != StanceState.None && stance != StanceState.Idle)
             animator.speed = stanceMoveAnimSpeed;
+    }
 
-        // Pose de guardia quieto: solo se congela si activas la casilla (útil si el clip no es un idle real).
-        if (freezeStanceIdle && stance == StanceState.Idle && !animator.IsInTransition(0))
-            animator.speed = 0f;
+    // Busca la capa de brazos del escudo. Si falta algo, se usa el escudo de cuerpo completo.
+    private void SetupGuardLayer()
+    {
+        guardLayerIndex = -1;
+        if (!useGuardArmsLayer) return;
 
-        measuredSpeed = speed;
-        appliedAnimSpeed = animator.speed;
+        int index = animator.GetLayerIndex(guardLayerName);
+        if (index <= 0)
+        {
+            string layers = "";
+            for (int i = 0; i < animator.layerCount; i++) layers += "'" + animator.GetLayerName(i) + "' ";
+            Debug.LogWarning("[Escudo] Capas que tiene el Animator: " + layers, this);
+            Debug.LogWarning("PlayerAnimator: no encontré la capa '" + guardLayerName + "' en el Animator. " +
+                             "El escudo usa la animación de cuerpo completo.", this);
+            return;
+        }
+
+        // En capas distintas a la base, el estado se busca con 'Capa.Estado'.
+        int fullHash = Animator.StringToHash(guardLayerName + "." + GuardState);
+        if (!animator.HasState(index, fullHash))
+        {
+            Debug.LogWarning("PlayerAnimator: la capa '" + guardLayerName + "' no tiene un estado llamado '" + GuardState +
+                             "'. El escudo usa la animación de cuerpo completo.", this);
+            return;
+        }
+
+        guardLayerIndex = index;
+        animator.SetLayerWeight(guardLayerIndex, 0f);
+    }
+
+    // Capa opcional de torso y cabeza para los pasos de lado con el escudo.
+    private void SetupGuardTorsoLayer()
+    {
+        guardTorsoLayerIndex = -1;
+        if (guardLayerIndex < 0 || string.IsNullOrEmpty(guardTorsoLayerName)) return;
+
+        int index = animator.GetLayerIndex(guardTorsoLayerName);
+        if (index <= 0)
+        {
+            string layers = "";
+            for (int i = 0; i < animator.layerCount; i++) layers += "'" + animator.GetLayerName(i) + "' ";
+            Debug.LogWarning("[Escudo] No encontré la capa de torso '" + guardTorsoLayerName + "'. Capas del Animator: " + layers, this);
+            return;
+        }
+
+        if (!animator.HasState(index, Animator.StringToHash(guardTorsoLayerName + "." + StanceIdleState)))
+        {
+            Debug.LogWarning("[Escudo] La capa '" + guardTorsoLayerName + "' necesita un estado llamado '" + StanceIdleState + "'.", this);
+            return;
+        }
+
+        guardTorsoLayerIndex = index;
+        animator.SetLayerWeight(index, 0f);
+    }
+
+    // Torso y cabeza de la pose de locked idle: entran al caminar de lado con el escudo arriba (y la cámara fijada).
+    private void UpdateGuardTorsoLayer(float dt)
+    {
+        if (guardTorsoLayerIndex < 0) return;
+
+        bool want = (guardLayerActive || sideStepLegsWithoutShield) && player != null && player.IsLockedOn
+                    && (stance == StanceState.Left || stance == StanceState.Right);
+
+        if (want && !guardTorsoActive)
+            animator.PlayInFixedTime(Animator.StringToHash(guardTorsoLayerName + "." + StanceIdleState), guardTorsoLayerIndex, 0f);
+        guardTorsoActive = want;
+
+        float step = dt / Mathf.Max(guardLayerBlendTime, 0.01f);
+        guardTorsoWeight = Mathf.MoveTowards(guardTorsoWeight, want ? 1f : 0f, step);
+        animator.SetLayerWeight(guardTorsoLayerIndex, guardTorsoWeight);
+    }
+
+    // Brazos del escudo: la capa entra al subir el escudo y sale al bajarlo; el resto del cuerpo no se toca.
+    private void UpdateGuardLayer(float dt)
+    {
+        if (guardLayerIndex < 0) return;
+
+        bool want = shield != null && shield.IsGuarding && Time.time >= guardHitUntil
+                    && player != null && !player.IsKnockedDown && !player.IsRolling;
+
+        // Al subir el escudo, la animación de los brazos empieza desde el principio.
+        if (want && !guardLayerActive)
+        {
+            int fullHash = Animator.StringToHash(guardLayerName + "." + GuardState);
+            animator.PlayInFixedTime(fullHash, guardLayerIndex, guardSkipSeconds);
+        }
+        guardLayerActive = want;
+
+        float step = dt / Mathf.Max(guardLayerBlendTime, 0.01f);
+        guardLayerWeight = Mathf.MoveTowards(guardLayerWeight, want ? 1f : 0f, step);
+        animator.SetLayerWeight(guardLayerIndex, guardLayerWeight);
     }
 
     // Si una flecha del Animator sacó al personaje de un estado especial (roll, levantarse) antes de tiempo,
@@ -373,6 +543,23 @@ public class PlayerAnimator : MonoBehaviour
         animator.Play(hash, 0, normalizedTime);
     }
 
+    // ¿El Animator está (o va a estar) en ese estado? Durante una mezcla solo importa el destino.
+    private bool IsInState(string stateName)
+    {
+        AnimatorStateInfo info = animator.IsInTransition(0)
+            ? animator.GetNextAnimatorStateInfo(0)
+            : animator.GetCurrentAnimatorStateInfo(0);
+        return info.IsName(stateName);
+    }
+
+    // Devuelve el estado preferido si existe en el Animator; si no, el de respaldo.
+    private string ResolveState(string preferred, string fallback)
+    {
+        if (!string.IsNullOrEmpty(preferred) && animator.HasState(0, Animator.StringToHash(preferred)))
+            return preferred;
+        return fallback;
+    }
+
     // ¿El Animator está (o va a estar) en alguno de los estados de pose de pelea?
     // Durante una mezcla solo importa el estado de destino.
     private bool IsInStanceState()
@@ -381,9 +568,10 @@ public class PlayerAnimator : MonoBehaviour
             ? animator.GetNextAnimatorStateInfo(0)
             : animator.GetCurrentAnimatorStateInfo(0);
 
-        return info.IsName(stanceIdleState) || info.IsName(stanceForwardState)
-            || info.IsName(stanceBackState) || info.IsName(stanceLeftState)
-            || info.IsName(stanceRightState);
+        return info.IsName(StanceIdleState) || info.IsName(StanceForwardState)
+            || info.IsName(StanceBackState) || info.IsName(StanceLeftState)
+            || info.IsName(StanceRightState)
+            || info.IsName(GuardStepLeftState) || info.IsName(GuardStepRightState);
     }
 
     // Avisa en la Console si algún nombre de estado no existe en el Animator.
@@ -391,11 +579,11 @@ public class PlayerAnimator : MonoBehaviour
     {
         string[] names =
         {
-            rollWalkStateName, rollRunStateName, rollRunAltStateName, knockdownStateName, getUpStateName,
-            rollBackStateName, rollSideLeftStateName, rollSideRightStateName,
-            attackLightStateName,
-            stanceIdleState, stanceForwardState, stanceBackState, stanceLeftState, stanceRightState,
-            locomotionStateName
+            RollRunState, RollSlideState, KnockdownState, GetUpState,
+            RollBackState, RollSideLeftState, RollSideRightState,
+            AttackLightState, AttackLight2State, AttackLight3State, GuardState, GuardHitState,
+            StanceIdleState, StanceForwardState, StanceBackState, StanceLeftState, StanceRightState,
+            LocomotionState
         };
 
         foreach (string stateName in names)
@@ -415,13 +603,17 @@ public class PlayerAnimator : MonoBehaviour
     {
         bool locked = player != null && player.IsLockedOn;
 
+        // Escudo arriba sin cámara fijada: también se usa la pose de pelea (con los brazos de la capa del escudo).
+        bool guardPose = !locked && guardUsesStancePose && guardLayerActive;
+        bool useStance = locked || guardPose;
+
         // Si justo terminó un roll o un derribo, el código decide a dónde volver
         // (las flechas de salida del Animator ya no hacen falta).
         bool leftSpecialState = exitPending;
         exitPending = false;
         float fade = leftSpecialState ? exitFade : stanceCrossFade;
 
-        if (!locked)
+        if (!useStance)
         {
             // Sin cámara fijada: se regresa a Locomotion si venimos de un roll/derribo o de una pose de pelea.
             if (stance != StanceState.None || leftSpecialState || IsInStanceState())
@@ -429,7 +621,7 @@ public class PlayerAnimator : MonoBehaviour
                 stance = StanceState.None;
 
                 // Se vuelve a Locomotion por nombre; si ese nombre no existe, al estado inicial del Animator.
-                int locomotionHash = Animator.StringToHash(locomotionStateName);
+                int locomotionHash = Animator.StringToHash(LocomotionState);
                 if (!animator.HasState(0, locomotionHash)) locomotionHash = defaultStateHash;
                 animator.CrossFadeInFixedTime(locomotionHash, fade, 0, 0f);
             }
@@ -447,8 +639,9 @@ public class PlayerAnimator : MonoBehaviour
         bool useInput = false;
         if (leftSpecialState && speed < 0.3f)
         {
-            float h = Input.GetAxisRaw("Horizontal");
-            float v = Input.GetAxisRaw("Vertical");
+            Vector2 moveInput = GameInput.Move;
+            float h = moveInput.x;
+            float v = moveInput.y;
             Camera cam = Camera.main;
             if ((Mathf.Abs(h) > 0.1f || Mathf.Abs(v) > 0.1f) && cam != null)
             {
@@ -463,6 +656,11 @@ public class PlayerAnimator : MonoBehaviour
         if (speed < 0.3f && !useInput)
         {
             wanted = StanceState.Idle;
+        }
+        else if (guardPose)
+        {
+            // Sin cámara fijada el cuerpo mira hacia donde caminas: siempre es "hacia adelante".
+            wanted = StanceState.Forward;
         }
         else
         {
@@ -486,20 +684,26 @@ public class PlayerAnimator : MonoBehaviour
                 wanted = local.x >= 0f ? StanceState.Right : StanceState.Left;
         }
 
-        if (wanted == stance) return;
-        if (stance != StanceState.None && Time.time - stanceChangedAt < stanceMinHold) return;
+        // Con el escudo arriba, los pasos de lado usan sus propias animaciones (si existen en el Animator).
+        bool sideStep = wanted == StanceState.Left || wanted == StanceState.Right;
+        // Con el escudo arriba, los pasos de lado usan los estados GuardStepLeft/Right de la Base Layer (piernas);
+        // la capa de torso (si existe) pone encima el torso y la cabeza de la pose de locked idle.
+        int mode = ((guardLayerActive || sideStepLegsWithoutShield) && sideStep && hasGuardStepStates) ? 1 : 0;
+        if (wanted == stance && mode == lastStanceMode) return;
+        if (wanted != stance && stance != StanceState.None && Time.time - stanceChangedAt < stanceMinHold) return;
 
         stance = wanted;
+        lastStanceMode = mode;
         stanceChangedAt = Time.time;
 
         string stateName;
         switch (wanted)
         {
-            case StanceState.Forward: stateName = stanceForwardState; break;
-            case StanceState.Back: stateName = stanceBackState; break;
-            case StanceState.Left: stateName = stanceLeftState; break;
-            case StanceState.Right: stateName = stanceRightState; break;
-            default: stateName = stanceIdleState; break;
+            case StanceState.Forward: stateName = StanceForwardState; break;
+            case StanceState.Back: stateName = StanceBackState; break;
+            case StanceState.Left: stateName = mode == 1 ? GuardStepLeftState : StanceLeftState; break;
+            case StanceState.Right: stateName = mode == 1 ? GuardStepRightState : StanceRightState; break;
+            default: stateName = StanceIdleState; break;
         }
 
         animator.CrossFadeInFixedTime(stateName, fade, 0, 0f);
@@ -515,24 +719,55 @@ public class PlayerAnimator : MonoBehaviour
 
     // Acelera o frena la animación del estado al que el Animator está pasando
     // para que dure exactamente targetDuration segundos.
-    private float MeasureClipSpeed(float targetDuration)
+    private readonly System.Collections.Generic.Dictionary<int, float> clipLengthCache =
+        new System.Collections.Generic.Dictionary<int, float>();
+
+    // Si se pasa stateName, la duración del clip se mide una vez y se guarda: así la velocidad
+    // siempre es la misma aunque el Animator venga de otra transición al empezar el golpe.
+    /// <summary>Duración (s) del clip del golpe del combo, ya medida. 0 si aún no se ha reproducido.</summary>
+    public float GetAttackClipLength(int step)
+    {
+        string name = step == 1 ? AttackLight2State : step == 2 ? AttackLight3State : AttackLightState;
+        if (animator != null && !animator.HasState(0, Animator.StringToHash(name))) name = AttackLightState;
+        return clipLengthCache.TryGetValue(Animator.StringToHash(name), out float len) ? len : 0f;
+    }
+
+    private float MeasureClipSpeed(float targetDuration, string stateName = null, float maxSpeed = 3f)
     {
         if (targetDuration <= 0.01f) return 1f;
 
+        // La duración que reporta el Animator depende de animator.speed (escudo, caminar, etc.).
+        // Se mide siempre con velocidad 1 para que el resultado no cambie según lo que hacías antes.
+        float previousSpeed = animator.speed;
+        animator.speed = 1f;
         animator.Update(0f); // aplica el cambio de estado ahora mismo para poder leerlo
         AnimatorStateInfo info = animator.IsInTransition(0)
             ? animator.GetNextAnimatorStateInfo(0)
             : animator.GetCurrentAnimatorStateInfo(0);
+        animator.speed = previousSpeed;
 
-        if (info.length <= 0.01f || float.IsInfinity(info.length)) return 1f;
-        return Mathf.Clamp(info.length / targetDuration, 0.5f, 3f);
+        float length = Mathf.Abs(info.length);
+        bool valid = length > 0.01f && !float.IsInfinity(length);
+
+        if (!string.IsNullOrEmpty(stateName))
+        {
+            int hash = Animator.StringToHash(stateName);
+            if (valid && info.shortNameHash == hash)
+                clipLengthCache[hash] = length;          // lectura confiable: se guarda
+            else if (clipLengthCache.TryGetValue(hash, out float cached))
+                length = cached;                          // lectura dudosa: usa la guardada
+            else
+                valid = false;
+            if (clipLengthCache.ContainsKey(hash)) valid = clipLengthCache[hash] > 0.01f;
+            if (valid && clipLengthCache.TryGetValue(hash, out float c2)) length = c2;
+        }
+
+        if (!valid || length <= 0.01f) return 1f;
+        return Mathf.Clamp(length / targetDuration, 0.5f, maxSpeed);
     }
 
     private float PlaybackSpeed(float speed)
     {
-        if (scalePlaybackWithSpeed)
-            return Mathf.Clamp(speed / Mathf.Max(referenceSpeed, 0.01f), 0.6f, maxPlaybackSpeed);
-
         // Entre la velocidad de caminar y la de correr, la animación pasa poco a poco de una a otra.
         float t = Mathf.InverseLerp(walkSpeedReference, runSpeedReference, speed);
         return Mathf.Lerp(walkAnimSpeed, runAnimSpeed, t);

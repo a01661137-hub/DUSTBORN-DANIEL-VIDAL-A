@@ -14,6 +14,7 @@ public class RatKingAnimator : MonoBehaviour
     [SerializeField] private string walkStateName = "Walk";
     [SerializeField] private string idleStateName = "Idle";     // opcional: si no existe, la caminata se congela al parar
     [SerializeField] private string zarpazoStateName = "Attack"; // el estado del zarpazo
+    [SerializeField] private string chargeStateName = "Charge";  // el estado de la embestida (correr con la espada)
 
     [Header("Caminar")]
     [SerializeField] private float moveThreshold = 0.3f;
@@ -30,8 +31,16 @@ public class RatKingAnimator : MonoBehaviour
     [SerializeField] private float attackSpeedMultiplier = 1f; // si la animación va muy rápida o lenta, cámbialo
     [SerializeField] private Vector2 attackSpeedLimits = new Vector2(0.5f, 3f);
 
+    [Header("Embestida")]
+    [Tooltip("La animación de correr se reproduce mientras el boss avanza (la fase de daño). Antes de eso se queda quieto, avisándote.")]
+    [SerializeField] private float chargeCrossFade = 0.1f;
+    [Tooltip("Velocidad de reproducción de la animación de correr. Más = zancadas más rápidas.")]
+    [SerializeField] private float chargeAnimSpeed = 1.5f;
+
     [SerializeField] private bool debugLogs = false;
 
+    private bool chargeAttackActive;
+    private bool chargeRunning;
     private Vector3 lastPosition;
     private float smoothedSpeed;
     private bool walking;
@@ -66,6 +75,8 @@ public class RatKingAnimator : MonoBehaviour
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + walkStateName + "'.", this);
         if (!animator.HasState(0, Animator.StringToHash(zarpazoStateName)))
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + zarpazoStateName + "' (el zarpazo).", this);
+        if (!animator.HasState(0, Animator.StringToHash(chargeStateName)))
+            Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + chargeStateName + "' (la embestida).", this);
     }
 
     private void LateUpdate()
@@ -83,8 +94,44 @@ public class RatKingAnimator : MonoBehaviour
         if (boss != null && boss.AttackSerial != lastAttackSerial)
         {
             lastAttackSerial = boss.AttackSerial;
+            chargeAttackActive = false;
+            chargeRunning = false;
+
             if (boss.CurrentAttackShape == AttackShape.TipSphere)
                 StartZarpazo();
+            else if (boss.CurrentAttackShape == AttackShape.Charge)
+                chargeAttackActive = true;
+        }
+
+        // ---- Embestida: corre solo mientras avanza (fase de daño) ----
+        if (chargeAttackActive)
+        {
+            if (boss == null || !boss.IsAttacking)
+            {
+                // Terminó la embestida.
+                chargeAttackActive = false;
+                chargeRunning = false;
+                started = false;
+                smoothedSpeed = 0f;
+            }
+            else if (boss.IsHitboxActive)
+            {
+                if (!chargeRunning)
+                {
+                    chargeRunning = true;
+                    animator.CrossFadeInFixedTime(chargeStateName, chargeCrossFade, 0, 0f);
+                    if (debugLogs) Debug.Log("[RatKingAnimator] Embestida: corre");
+                }
+                animator.speed = chargeAnimSpeed;
+                return;
+            }
+            else if (chargeRunning)
+            {
+                // Se acabó el avance; queda quieto en la recuperación.
+                chargeRunning = false;
+                started = false;
+                smoothedSpeed = 0f;
+            }
         }
 
         if (attacking)

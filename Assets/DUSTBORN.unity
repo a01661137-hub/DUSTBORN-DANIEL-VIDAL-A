@@ -384,55 +384,55 @@ PrefabInstance:
     m_Modifications:
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalScale.x
-      value: 4.6239004
+      value: 5.0326533
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalScale.y
-      value: 4.6239004
+      value: 5.0326533
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalScale.z
-      value: 4.6239
+      value: 5.032653
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 1.54
+      value: 1.402
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.57
+      value: 1.056
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -4.3
+      value: -4.223
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalRotation.w
-      value: 1
+      value: 0.9962856
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0
+      value: 0.076835185
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0
+      value: 0.0041198893
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalRotation.z
-      value: 0
+      value: 0.038657244
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalEulerAnglesHint.x
-      value: 0
+      value: 8.788
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
+      value: 0.82
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
-      value: 0
+      value: 4.507
       objectReference: {fileID: 0}
     - target: {fileID: -7511558181221131132, guid: 3c7d3fd4968ebf04fb2311160a97d141, type: 3}
       propertyPath: m_Materials.Array.size
@@ -763,19 +763,23 @@ MonoBehaviour:
   minPitch: -20
   maxPitch: 60
   invertY: 0
+  gamepadLookSpeed: 180
   obstacleMask:
     serializedVersion: 2
     m_Bits: 4294967295
   collisionRadius: 0.3
   minDistance: 0.8
   lockOnKey: 113
-  lockOnRange: 20
-  lockOnBreakRange: 25
+  lockOnRange: 40
+  lockOnBreakRange: 50
   lockOnMaxAngle: 70
   lockOnTurnSpeed: 8
   lockOnPitch: 18
   lockOnAimPitchWeight: 1
   lockOnExtraDistance: 2
+  freezeOnKnockdown: 1
+  freezeDuringGetUp: 1
+  releaseLockOnKnockdown: 1
 --- !u!1 &369000397
 GameObject:
   m_ObjectHideFlags: 0
@@ -1092,6 +1096,11 @@ Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
   m_PrefabInstance: {fileID: 1051336163}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &745051581 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: b3da1b6d853452b4b83f9b70c86bd8af, type: 3}
+  m_PrefabInstance: {fileID: 1733502664}
+  m_PrefabAsset: {fileID: 0}
 --- !u!137 &822156316 stripped
 SkinnedMeshRenderer:
   m_CorrespondingSourceObject: {fileID: 3053041715811509461, guid: 2dc4cb48465073a418e9584cf69d7d6a, type: 3}
@@ -1354,43 +1363,43 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalPosition.x
-      value: 0.007
+      value: 0.13108481
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.288
+      value: 0.8881494
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalPosition.z
-      value: -0.097
+      value: -0.22080444
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.67538095
+      value: 0.16647345
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalRotation.x
-      value: -0.72941035
+      value: -0.026403677
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.059754726
+      value: -0.6572646
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalRotation.z
-      value: 0.09083289
+      value: 0.7345698
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalEulerAnglesHint.x
-      value: -95.052
+      value: -253.10199
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalEulerAnglesHint.y
-      value: 36.026
+      value: 117.588
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
-      value: -23.789001
+      value: -73.906006
       objectReference: {fileID: 0}
     - target: {fileID: -7511558181221131132, guid: e7daa3668e188ff47a00345777bbf604, type: 3}
       propertyPath: m_Materials.Array.size
@@ -1547,6 +1556,10 @@ MonoBehaviour:
   debrisColor: {r: 0.16037738, g: 0.12702852, b: 0.109692074, a: 1}
   knockdownOnCharge: 1
   knockdownOnSweep: 1
+  knockdownOnZarpazo: 1
+  knockdownOnStomp: 1
+  chargeExtraDistance: 25
+  chargePassesThroughPlayer: 1
   hitboxSizeMultiplier: 1.5
   restTime: 0.5
   moveset:
@@ -1574,7 +1587,7 @@ MonoBehaviour:
     active: 0.25
     recovery: 0.9
     reach: 2
-    radius: 2
+    radius: 6
     stepDistance: 0
     arcAngle: 150
     lungeDistance: 22
@@ -1600,7 +1613,7 @@ MonoBehaviour:
     weight: 1
     windup: 1
     active: 0.5
-    recovery: 1.5
+    recovery: 0.25
     reach: 4
     radius: 1.3
     stepDistance: 5
@@ -1626,7 +1639,7 @@ MonoBehaviour:
   slashEndOvershoot: 1
   mirrorSlash: 0
   showPreview: 1
-  attacksEnabled: 1
+  attacksEnabled: 0
   animatorControlsWeapon: 1
 --- !u!114 &1243294882
 MonoBehaviour:
@@ -1653,7 +1666,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 84570473216e3824dbb705d5e59225ec, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Health
-  maxHealth: 300
+  maxHealth: 30000
   destroyOnDeath: 1
   destroyDelay: 0.5
 --- !u!143 &1243294884
@@ -1787,6 +1800,7 @@ MonoBehaviour:
   walkStateName: Walk
   idleStateName: Idle
   zarpazoStateName: Attack
+  chargeStateName: Charge
   moveThreshold: 0.3
   crossFade: 0.2
   walkSpeedAtNormal: 2.5
@@ -1796,6 +1810,8 @@ MonoBehaviour:
   fitAnimationToAttackTime: 1
   attackSpeedMultiplier: 1
   attackSpeedLimits: {x: 0.5, y: 3}
+  chargeCrossFade: 0.1
+  chargeAnimSpeed: 1.2
   debugLogs: 0
 --- !u!1 &1282879904
 GameObject:
@@ -2088,12 +2104,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b566c19765f37994f88c378de7494ec3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerShield
-  guardKey: 102
+  guardKey: 324
   guardAngle: 140
   blockDamageReduction: 0.8
   staminaPerDamage: 1
   guardMoveMultiplier: 0.6
   guardBreakLockTime: 1.2
+  blockStunDuration: 1.5
+  guardStartStaminaCost: 5
+  guardStaminaPerSecond: 10
   parryWindow: 0.25
   parryCooldown: 0.8
   shieldVisual: {fileID: 575439843}
@@ -2138,6 +2157,18 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 4294967295
   hitHeightOffset: 0
+  comboDamageMultipliers:
+  - 1
+  - 1.1
+  - 1.4
+  comboSpeedMultipliers:
+  - 0.8
+  - 0.8
+  - 0.9
+  chainCutFrames: 2d0000003200000000000000
+  clipFrameRate: 60
+  comboEndCooldown: 0.25
+  debugCombo: 1
   weaponPivot: {fileID: 0}
   swingAngle: 90
 --- !u!114 &1653770209
@@ -2156,21 +2187,33 @@ MonoBehaviour:
   runSpeed: 9
   rotationSpeed: 12
   gravity: -20
-  rollKey: 32
-  rollBackSpeed: 8
-  rollBackDuration: 0.45
-  rollSideSpeed: 9
-  rollSideDuration: 0.45
-  rollLockedDirectionalRecovery: 0.15
   acceleration: 40
   deceleration: 35
   runWhileLockedOn: 0
-  rollLockedSpeed: 7
-  rollLockedDuration: 0.5
-  rollLockedRecoveryTime: 0.15
-  rollWalkSpeed: 10
-  rollRunSpeed: 15
+  rollKey: 32
+  runKey: 304
+  rollRun:
+    distance: 13
+    duration: 1
+  slideChance: 0.5
+  rollSlide:
+    distance: 13
+    duration: 1
   rollRunThreshold: 4.5
+  rollWalk:
+    distance: 7
+    duration: 0.7
+  rollWalkRecovery: 0.25
+  rollLocked:
+    distance: 3.3
+    duration: 0.5
+  rollBack:
+    distance: 3.4
+    duration: 0.45
+  rollSide:
+    distance: 6
+    duration: 0.5
+  lockedRollRecovery: 0.3
   rollSpeedCurve:
     serializedVersion: 2
     m_Curve:
@@ -2186,29 +2229,23 @@ MonoBehaviour:
     m_PreInfinity: 2
     m_PostInfinity: 2
     m_RotationOrder: 4
-  rollWalkDuration: 0.8
-  rollRunDuration: 0.45
-  rollRecoveryTime: 0.3
-  rollRunRecoveryTime: 0.2
-  rollRunAltChance: 0.5
-  rollRunAltSpeed: 14
-  rollRunAltDuration: 0.7
-  rollRunAltRecoveryTime: 0.15
-  rollRunKeepsMomentum: 1
-  rollRecoverySpeedMultiplier: 0.6
-  rollExitAcceleration: 12
-  rollExitAccelTime: 0.6
-  rollExitTurnSpeed: 720
   invulnerableTime: 0.25
   rollStaminaCost: 20
   knockdownDuration: 1.5
   getUpDuration: 0.6
-  getUpExitLock: 0.5
-  getUpInvulnerable: 1
+  getUpExitLock: 0.1
+  getUpInvulnerable: 0
   knockbackDistance: 7
   knockbackTime: 0.9
   knockdownFaceAttacker: 1
-  maxStamina: 100
+  zarpazoKnockdownDuration: 1.5
+  zarpazoGetUpDuration: 0.6
+  zarpazoUseClipMotion: 1
+  zarpazoClipMotionScale: 1.5
+  zarpazoKnockbackDistance: 2.5
+  zarpazoKnockbackTime: 0.6
+  zarpazoFaceAttacker: 1
+  maxStamina: 10000
   staminaRegenPerSecond: 50
   staminaRegenDelay: 1
   runStaminaPerSecond: 10
@@ -2346,50 +2383,34 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerAnimator
   animator: {fileID: 0}
-  speedParameter: Speed
   dampTime: 0.1
-  stanceIdleState: StanceIdle
-  stanceForwardState: StanceForward
-  stanceBackState: StanceBack
-  stanceLeftState: StanceLeft
-  stanceRightState: StanceRight
-  locomotionStateName: Locomotion
-  stanceCrossFade: 0.15
-  exitCrossFade: 0.5
-  rollWalkExitCrossFade: 0.25
-  freezeStanceIdle: 0
-  stanceMoveAnimSpeed: 1.4
-  stanceMinHold: 0.15
-  freezeWhenStopped: 0
   walkAnimSpeed: 1
-  runAnimSpeed: 0.7
+  runAnimSpeed: 2
   walkSpeedReference: 3
   runSpeedReference: 6
-  scalePlaybackWithSpeed: 1
-  referenceSpeed: 3
-  maxPlaybackSpeed: 1.8
-  rollWalkStateName: RollWalk
-  rollRunStateName: RollRun
-  rollRunAltStateName: RollRunAlt
+  stanceCrossFade: 0.15
+  stanceMoveAnimSpeed: 1.4
+  stanceMinHold: 0.15
   rollCrossFade: 0.08
+  rollRunExitCrossFade: 0.25
+  rollSlideExitCrossFade: 0.25
+  rollWalkExitCrossFade: 0.15
   rollWalkYawCompensation: 0
   rollRunYawCompensation: 0
   rollRunAltYawCompensation: 0
   rollYawReleaseTime: 0.3
-  rollBackStateName: RollBack
-  rollSideLeftStateName: RollSideLeft
-  rollSideRightStateName: RollSideRight
-  attackLightStateName: AttackLight
-  attackHeavyStateName: AttackHeavy
   attackCrossFade: 0.08
-  attackExitCrossFade: 0.15
-  knockdownStateName: Knockdown
-  knockdownCrossFade: 0.05
-  getUpStateName: GetUp
-  getUpCrossFade: 0.2
-  debugLogs: 1
-  measuredSpeed: 0
-  appliedAnimSpeed: 0
+  attackExitCrossFade: 0.3
+  exitCrossFade: 0.5
+  guardCrossFade: 0.25
+  guardAnimSpeed: 2
+  guardSkipSeconds: 0
+  guardExitCrossFade: 0.35
+  useGuardArmsLayer: 1
+  guardLayerName: Guard Layer
+  guardLayerBlendTime: 0.1
+  guardLegsLayerName: Guard Legs
+  guardUsesStancePose: 1
 --- !u!114 &1653770216
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2437,9 +2458,11 @@ MonoBehaviour:
   slideDustColor: {r: 0.23529413, g: 0.18431373, b: 0.14901961, a: 0.6}
   fovEnabled: 1
   targetCamera: {fileID: 330585545}
-  runFovBoost: 6
+  runFovBoost: 7
   fovSmoothSpeed: 7
-  rollFovExtra: 6
+  rollFovExtra: 10
+  rollFovHoldTime: 0.5
+  fovReturnSpeed: 2.5
 --- !u!4 &1731831906 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 0038895410195a54dbb5187460bcd66c, type: 3}
@@ -2538,7 +2561,10 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 2412161367050800168, guid: b3da1b6d853452b4b83f9b70c86bd8af, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1399569881}
-    m_AddedComponents: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: b3da1b6d853452b4b83f9b70c86bd8af, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1924195901}
   m_SourcePrefab: {fileID: 100100000, guid: b3da1b6d853452b4b83f9b70c86bd8af, type: 3}
 --- !u!1001 &1807264384
 PrefabInstance:
@@ -2703,6 +2729,18 @@ Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: b3da1b6d853452b4b83f9b70c86bd8af, type: 3}
   m_PrefabInstance: {fileID: 1733502664}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &1924195901
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 745051581}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7fb293bf0bdd89041a6f84d976ea2ece, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RootMotionRelay
 --- !u!1 &1960113674
 GameObject:
   m_ObjectHideFlags: 0
