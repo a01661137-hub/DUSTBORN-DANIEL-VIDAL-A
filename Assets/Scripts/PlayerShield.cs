@@ -5,7 +5,7 @@ public enum HitOutcome { Hit, Blocked, Parried, GuardBroken }
 /// <summary>
 /// Escudo con dos usos:
 ///  - Mantener la tecla: BLOQUEO. Reduce el daño de golpes frontales a cambio de stamina.
-///  - Pulsar justo antes de que llegue el golpe: PARRY. Anula el daño y aturde al enemigo.
+///  - Con el escudo arriba, pulsar el parry (F / RT) justo antes de que llegue el golpe: PARRY. Anula el daño y aturde al enemigo.
 /// Si te quedas sin stamina al bloquear, se rompe la guardia y recibes el golpe completo.
 /// </summary>
 [RequireComponent(typeof(PlayerController), typeof(Health))]
@@ -31,9 +31,15 @@ public class PlayerShield : MonoBehaviour
     [Tooltip("Stamina que se va por segundo mientras lo mantienes. 0 = no se gasta. Sube el número para que se vacíe más rápido.")]
     [SerializeField] private float guardStaminaPerSecond = 8f;
 
-    [Header("Parry")]
+    [Header("Parry (solo con el escudo arriba)")]
+    [Tooltip("Tecla del parry. En el mando es el gatillo derecho (RT).")]
+    [SerializeField] private KeyCode parryKey = KeyCode.F;
     [SerializeField] private float parryWindow = 0.25f;   // tiempo tras pulsar en el que el golpe se parrea
     [SerializeField] private float parryCooldown = 0.8f;  // evita parrear aporreando la tecla
+    [Tooltip("Cuánto dura la animación del parry. La animación se ajusta a este tiempo.")]
+    [SerializeField] private float parryAnimDuration = 0.45f;
+    [Tooltip("Velocidad de movimiento mientras haces el parry (0 = te quedas quieto, 1 = normal).")]
+    [SerializeField, Range(0f, 1f)] private float parryMoveMultiplier = 0.2f;
 
     [Header("Visual (opcional)")]
     [SerializeField] private GameObject shieldVisual;
@@ -57,6 +63,12 @@ public class PlayerShield : MonoBehaviour
     // Sube 1 cada vez que bloqueas un golpe (el parry no cuenta). Lo lee PlayerAnimator.
     public int BlockSerial { get; private set; }
     public float BlockStunDuration => blockStunDuration;
+
+    // Sube 1 cada vez que haces el parry (lo lee PlayerAnimator para la animación).
+    public int ParrySerial { get; private set; }
+    public float ParryAnimDuration => parryAnimDuration;
+    public bool IsParrying => Time.time < parryAnimUntil;
+    private float parryAnimUntil;
 
     private void Awake()
     {
@@ -102,6 +114,18 @@ public class PlayerShield : MonoBehaviour
             }
         }
 
+        // Parry: solo con el escudo arriba. Abre la ventana de parry y arranca la animación.
+        if (IsGuarding && GameInput.ParryDown(parryKey) && Time.time >= nextParryTime)
+        {
+            parryEndTime = Time.time + parryWindow;
+            nextParryTime = Time.time + parryCooldown;
+            parryAnimUntil = Time.time + parryAnimDuration;
+            ParrySerial++;
+        }
+
+        // Durante el parry casi no te mueves.
+        if (IsGuarding) player.SpeedMultiplier = IsParrying ? parryMoveMultiplier : guardMoveMultiplier;
+
         if (IsGuarding) UpdateVisual();
     }
 
@@ -110,13 +134,6 @@ public class PlayerShield : MonoBehaviour
         IsGuarding = true;
         player.IsGuarding = true;
         player.SpeedMultiplier = guardMoveMultiplier;
-
-        // La ventana de parry solo se abre al pulsar (no al mantener) y respeta el cooldown.
-        if (freshPress && Time.time >= nextParryTime)
-        {
-            parryEndTime = Time.time + parryWindow;
-            nextParryTime = Time.time + parryCooldown;
-        }
 
         if (shieldVisual != null) shieldVisual.SetActive(true);
     }

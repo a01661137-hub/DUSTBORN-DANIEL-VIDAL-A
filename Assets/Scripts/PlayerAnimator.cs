@@ -56,6 +56,12 @@ public class PlayerAnimator : MonoBehaviour
     [Tooltip("Mezcla al terminar el derribo o al levantarte.")]
     [SerializeField] private float exitCrossFade = 0.25f;
 
+    [Header("Muerte")]
+    [Tooltip("Mezcla al pasar a la animación de muerte (segundos).")]
+    [SerializeField] private float deathCrossFade = 0.1f;
+    [Tooltip("Velocidad de la animación de muerte. 1 = normal, 0.8 = un poco más lenta.")]
+    [SerializeField] private float deathAnimSpeed = 1f;
+
     [Header("Escudo")]
     [Tooltip("Qué tan rápido se mezcla con la animación del escudo al pulsarlo. Más bajo = el escudo aparece más rápido.")]
     [SerializeField] private float guardCrossFade = 0.06f;
@@ -105,6 +111,9 @@ public class PlayerAnimator : MonoBehaviour
     private const string GetUpZarpazoState = "GetUpZarpazo";         // opcional
     private const string GuardState = "Guard";
     private const string GuardHitState = "GuardHit";
+    private const string DeathState = "Death"; // opcional: sin él Roach se queda en la pose en que muera
+    private const string ParryState = "Parry"; // opcional: sin él el parry funciona pero sin animación
+    private const float ParryCrossFade = 0.05f;
     private const float KnockdownCrossFade = 0.05f;
     private const float GetUpCrossFade = 0.1f;
     private const float GuardHitCrossFade = 0.04f;
@@ -117,6 +126,10 @@ public class PlayerAnimator : MonoBehaviour
     private float rollExitFade;      // mezcla de salida del roll en curso
     private bool hasWalkRollState;
     private bool hasGuardStepStates;
+    private bool parryAnimAvailable;
+    private int lastParrySerial;
+    private float parryUntil;
+    private float parryClipSpeed = 1f;
     private int lastStanceMode;        // 0 = normal, 1 = pasos de escudo en la Base Layer, 2 = capa de piernas
     private int guardTorsoLayerIndex = -1;
     private float guardTorsoWeight;
@@ -137,6 +150,10 @@ public class PlayerAnimator : MonoBehaviour
 
     private PlayerController player;
     private PlayerShield shield;
+    private Health health;
+    private bool deathStarted;
+    private bool deathReached;
+    private bool deathAnimAvailable;
     private bool guardAnimAvailable;
     private bool guardHitAnimAvailable;
     private int lastBlockSerial;
@@ -166,6 +183,7 @@ public class PlayerAnimator : MonoBehaviour
         player = GetComponent<PlayerController>();
         combat = GetComponent<PlayerCombat>();
         shield = GetComponent<PlayerShield>();
+        health = GetComponent<Health>();
         if (animator == null) animator = GetComponentInChildren<Animator>();
 
         if (animator == null)
@@ -187,6 +205,9 @@ public class PlayerAnimator : MonoBehaviour
         SetupGuardTorsoLayer();
         hasGuardStepStates = animator.HasState(0, Animator.StringToHash(GuardStepLeftState))
                              && animator.HasState(0, Animator.StringToHash(GuardStepRightState));
+        parryAnimAvailable = animator.HasState(0, Animator.StringToHash(ParryState));
+        deathAnimAvailable = animator.HasState(0, Animator.StringToHash(DeathState));
+        if (shield != null) lastParrySerial = shield.ParrySerial;
         hasWalkRollState = animator.HasState(0, Animator.StringToHash(RollWalkState));
         guardAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardState));
         guardHitAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardHitState));
@@ -238,6 +259,32 @@ public class PlayerAnimator : MonoBehaviour
 
         float speed = delta.magnitude / dt;
         if (speed < 0.05f) speed = 0f; // evita movimientos fantasma por gravedad o choques
+
+        // Muerte: se reproduce una vez y el cuerpo se queda en el último frame.
+        if (health != null && health.IsDead)
+        {
+            if (!deathStarted)
+            {
+                deathStarted = true;
+                stance = StanceState.None;
+                if (modelTransform != null) modelTransform.localRotation = modelBaseRotation;
+                if (deathAnimAvailable)
+                {
+                    animator.speed = 1f;
+                    animator.CrossFadeInFixedTime(DeathState, deathCrossFade, 0, 0f);
+                }
+            }
+            if (deathAnimAvailable)
+            {
+                exitPending = false;
+                // Solo se fuerza el último frame si el clip ya empezó y una flecha lo sacó del estado.
+                // (Antes se forzaba desde el primer fotograma y por eso se saltaba el inicio.)
+                if (IsInState(DeathState)) deathReached = true;
+                else if (deathReached) HoldState(DeathState, 1f);
+                animator.speed = deathAnimSpeed;
+            }
+            return;
+        }
 
         // Derribo: al empezar se reproduce su animación, ajustada a la duración del derribo.
         bool knockedDown = player != null && player.IsKnockedDown;
@@ -382,6 +429,28 @@ public class PlayerAnimator : MonoBehaviour
             return;
         }
 
+        // Parry: animación de cuerpo completo mientras dura (el escudo sigue arriba al terminar si lo mantienes).
+        if (shield != null && shield.ParrySerial != lastParrySerial)
+        {
+            lastParrySerial = shield.ParrySerial;
+            if (parryAnimAvailable)
+            {
+                parryUntil = Time.time + shield.ParryAnimDuration;
+                animator.CrossFadeInFixedTime(ParryState, ParryCrossFade, 0, 0f);
+                parryClipSpeed = MeasureClipSpeed(shield.ParryAnimDuration, ParryState, 5f);
+            }
+        }
+
+        if (parryAnimAvailable && Time.time < parryUntil)
+        {
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = guardExitCrossFade;
+            HoldState(ParryState, 0.99f);
+            animator.speed = parryClipSpeed;
+            return;
+        }
+
         // Escudo: sostener F reproduce la guardia; un golpe con el escudo arriba, la reacción.
         bool blockedNow = shield != null && shield.BlockSerial != lastBlockSerial;
         if (blockedNow) lastBlockSerial = shield.BlockSerial;
@@ -511,7 +580,7 @@ public class PlayerAnimator : MonoBehaviour
     {
         if (guardLayerIndex < 0) return;
 
-        bool want = shield != null && shield.IsGuarding && Time.time >= guardHitUntil
+        bool want = shield != null && shield.IsGuarding && Time.time >= guardHitUntil && Time.time >= parryUntil
                     && player != null && !player.IsKnockedDown && !player.IsRolling;
 
         // Al subir el escudo, la animación de los brazos empieza desde el principio.
@@ -583,7 +652,7 @@ public class PlayerAnimator : MonoBehaviour
             RollBackState, RollSideLeftState, RollSideRightState,
             AttackLightState, AttackLight2State, AttackLight3State, GuardState, GuardHitState,
             StanceIdleState, StanceForwardState, StanceBackState, StanceLeftState, StanceRightState,
-            LocomotionState
+            LocomotionState, DeathState
         };
 
         foreach (string stateName in names)

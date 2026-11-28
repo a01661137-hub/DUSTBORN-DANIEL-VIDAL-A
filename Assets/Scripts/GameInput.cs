@@ -9,7 +9,7 @@ using UnityEngine.InputSystem;
 ///
 /// Mando:
 ///   Stick izq = mover · Stick der = cámara · RB = atacar · LB = escudo (mantener)
-///   B = rodar (toque) · X = curarse · Mantener clic stick izq (L3) = correr (al soltarlo camina)
+///   RT = parry (con el escudo arriba) · B = rodar (toque) · X = curarse · Mantener clic stick izq (L3) = correr (al soltarlo camina)
 ///   Clic stick der (R3) = fijar / soltar cámara
 /// Requiere el paquete Input System y Active Input Handling = Both.
 /// </summary>
@@ -96,6 +96,15 @@ public static class GameInput
     {
 #if ENABLE_INPUT_SYSTEM
         if (Pad != null && Pad.leftShoulder.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
+    /// <summary>Parry: tecla (F) o gatillo derecho (RT).</summary>
+    public static bool ParryDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.rightTrigger.wasPressedThisFrame) return true;
 #endif
         return Input.GetKeyDown(key);
     }

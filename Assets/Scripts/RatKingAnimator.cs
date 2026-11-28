@@ -15,6 +15,7 @@ public class RatKingAnimator : MonoBehaviour
     [SerializeField] private string idleStateName = "Idle";     // opcional: si no existe, la caminata se congela al parar
     [SerializeField] private string zarpazoStateName = "Attack"; // el estado del zarpazo
     [SerializeField] private string chargeStateName = "Charge";  // el estado de la embestida (correr con la espada)
+    [SerializeField] private string sweepStateName = "Sweep";    // el estado del barrido (golpe en abanico)
 
     [Header("Caminar")]
     [SerializeField] private float moveThreshold = 0.3f;
@@ -26,6 +27,8 @@ public class RatKingAnimator : MonoBehaviour
 
     [Header("Zarpazo")]
     [SerializeField] private float attackCrossFade = 0.1f;
+    [Tooltip("Mezcla al terminar cualquier ataque y volver a caminar o quedarse quieto (segundos). Más alto = el cambio se ve más suave.")]
+    [SerializeField] private float attackExitCrossFade = 0.45f;
     [Tooltip("Ajusta la velocidad de la animación para que dure lo mismo que el ataque (windup + active + recovery).")]
     [SerializeField] private bool fitAnimationToAttackTime = true;
     [SerializeField] private float attackSpeedMultiplier = 1f; // si la animación va muy rápida o lenta, cámbialo
@@ -50,6 +53,7 @@ public class RatKingAnimator : MonoBehaviour
     private int lastAttackSerial;
     private float attackClipSpeed = 1f;
     private float settleTimer;
+    private bool returningFromAttack; // el siguiente cambio a caminar/quieto viene de un ataque
 
     private void Awake()
     {
@@ -75,6 +79,8 @@ public class RatKingAnimator : MonoBehaviour
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + walkStateName + "'.", this);
         if (!animator.HasState(0, Animator.StringToHash(zarpazoStateName)))
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + zarpazoStateName + "' (el zarpazo).", this);
+        if (!animator.HasState(0, Animator.StringToHash(sweepStateName)))
+            Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + sweepStateName + "' (el barrido).", this);
         if (!animator.HasState(0, Animator.StringToHash(chargeStateName)))
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + chargeStateName + "' (la embestida).", this);
     }
@@ -98,7 +104,9 @@ public class RatKingAnimator : MonoBehaviour
             chargeRunning = false;
 
             if (boss.CurrentAttackShape == AttackShape.TipSphere)
-                StartZarpazo();
+                StartZarpazo(zarpazoStateName);
+            else if (boss.CurrentAttackShape == AttackShape.Fan)
+                StartZarpazo(sweepStateName);
             else if (boss.CurrentAttackShape == AttackShape.Charge)
                 chargeAttackActive = true;
         }
@@ -109,6 +117,7 @@ public class RatKingAnimator : MonoBehaviour
             if (boss == null || !boss.IsAttacking)
             {
                 // Terminó la embestida.
+                returningFromAttack = true;
                 chargeAttackActive = false;
                 chargeRunning = false;
                 started = false;
@@ -128,6 +137,7 @@ public class RatKingAnimator : MonoBehaviour
             else if (chargeRunning)
             {
                 // Se acabó el avance; queda quieto en la recuperación.
+                returningFromAttack = true;
                 chargeRunning = false;
                 started = false;
                 smoothedSpeed = 0f;
@@ -143,6 +153,7 @@ public class RatKingAnimator : MonoBehaviour
             }
 
             // Terminó el ataque: vuelve a caminar o a quedarse quieto.
+            returningFromAttack = true;
             attacking = false;
             started = false;
         }
@@ -154,12 +165,16 @@ public class RatKingAnimator : MonoBehaviour
         {
             started = true;
             walking = shouldWalk;
-            settleTimer = crossFade + 0.05f;
+
+            // Al salir de un ataque la mezcla es más larga para que el cambio no se vea brusco.
+            float fade = returningFromAttack ? attackExitCrossFade : crossFade;
+            returningFromAttack = false;
+            settleTimer = fade + 0.05f;
 
             if (walking || !hasIdle)
-                animator.CrossFadeInFixedTime(walkStateName, crossFade, 0);
+                animator.CrossFadeInFixedTime(walkStateName, fade, 0);
             else
-                animator.CrossFadeInFixedTime(idleStateName, crossFade, 0);
+                animator.CrossFadeInFixedTime(idleStateName, fade, 0);
 
             if (debugLogs) Debug.Log("[RatKingAnimator] " + (walking ? "Camina" : "Quieto") + " (" + smoothedSpeed.ToString("F2") + " m/s)");
         }
@@ -177,11 +192,20 @@ public class RatKingAnimator : MonoBehaviour
         }
     }
 
-    private void StartZarpazo()
+    // Sirve para cualquier ataque de un solo clip (zarpazo, barrido): la animación se ajusta a la duración del ataque.
+    private void StartZarpazo(string defaultState)
     {
         attacking = true;
         animator.speed = 1f;
-        animator.CrossFadeInFixedTime(zarpazoStateName, attackCrossFade, 0, 0f);
+
+        // Un ataque puede traer su propia animación (zarpazo con salto). Si no existe en el Animator, se usa la normal.
+        string stateName = defaultState;
+        if (boss != null && !string.IsNullOrEmpty(boss.CurrentAttackAnimState))
+        {
+            if (animator.HasState(0, Animator.StringToHash(boss.CurrentAttackAnimState))) stateName = boss.CurrentAttackAnimState;
+            else Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + boss.CurrentAttackAnimState + "'. Uso '" + defaultState + "'.", this);
+        }
+        animator.CrossFadeInFixedTime(stateName, attackCrossFade, 0, 0f);
 
         attackClipSpeed = 1f;
         if (fitAnimationToAttackTime && boss != null)
@@ -194,6 +218,6 @@ public class RatKingAnimator : MonoBehaviour
         }
         attackClipSpeed *= attackSpeedMultiplier;
 
-        if (debugLogs) Debug.Log("[RatKingAnimator] Zarpazo, velocidad de animación " + attackClipSpeed.ToString("F2"));
+        if (debugLogs) Debug.Log("[RatKingAnimator] " + stateName + ", velocidad de animación " + attackClipSpeed.ToString("F2"));
     }
 }

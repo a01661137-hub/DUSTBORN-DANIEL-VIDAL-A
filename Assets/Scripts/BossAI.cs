@@ -21,6 +21,10 @@ public class BossAttack
     public AttackShape shape = AttackShape.TipSphere;
     public float damage = 25f;
 
+    [Header("Animación (opcional)")]
+    [Tooltip("Nombre del estado del Animator para este ataque. Vacío = el estado normal del zarpazo (Attack). Úsalo para el zarpazo con salto.")]
+    public string animationState = "";
+
     [Header("Cuándo se usa (distancia al jugador)")]
     public float minRange = 3f;
     public float maxRange = 7f;
@@ -94,6 +98,8 @@ public class BossAI : MonoBehaviour
     [SerializeField, Min(0f)] private float chargeExtraDistance = 18f;
     [Tooltip("Durante la embestida el boss puede atravesar al jugador (si no, se frena contra él y no pasa de largo).")]
     [SerializeField] private bool chargePassesThroughPlayer = true;
+    [Tooltip("La espada también golpea durante la embestida: cuenta como zona de daño todo lo largo de la hoja (del pivote a la punta). 0 = solo el cuerpo.")]
+    [SerializeField, Min(0f)] private float chargeBladeHitRadius = 1f;
 
     [Header("Zonas de golpe")]
     [SerializeField, Min(0.1f)] private float hitboxSizeMultiplier = 1.5f; // agranda la zona de todos los ataques
@@ -163,6 +169,10 @@ public class BossAI : MonoBehaviour
     [Header("Pruebas")]
     [Tooltip("Desmárcalo para que el boss solo te persiga y no ataque (para probar animaciones).")]
     [SerializeField] private bool attacksEnabled = true;
+    [Tooltip("Si escribes el nombre de un ataque del Moveset (por ejemplo: Zarpazo), el boss usa SOLO ese ataque y a cualquier distancia. Vacío = comportamiento normal.")]
+    [SerializeField] private string testOnlyAttack = "";
+    [Tooltip("Marcado: los ataques no te hacen daño ni te derriban (para probar animaciones sin morir).")]
+    [SerializeField] private bool testNoDamage = false;
 
     [Header("Animación del boss")]
     [Tooltip("Marcado: la animación del Animator mueve la espada y la zona del Zarpazo sigue la punta real de la hoja. Desmarcado: la espada se balancea por código (como el cubo).")]
@@ -215,6 +225,7 @@ public class BossAI : MonoBehaviour
     // Los lee RatKingAnimator.
     public int AttackSerial { get; private set; }
     public AttackShape CurrentAttackShape { get; private set; }
+    public string CurrentAttackAnimState { get; private set; } // vacío = animación por defecto del ataque
     public float CurrentAttackDuration { get; private set; } = 1f;
     public bool IsAttacking => state == State.Attack;
     public bool IsHitboxActive => hitboxActive; // true mientras el golpe daña (en la Embestida, mientras corre)
@@ -355,6 +366,14 @@ public class BossAI : MonoBehaviour
     {
         if (Time.time < nextAttackTime) return null;
 
+        // Modo prueba: solo un ataque, sin importar la distancia.
+        if (!string.IsNullOrWhiteSpace(testOnlyAttack))
+        {
+            foreach (BossAttack a in moveset)
+                if (string.Equals(a.name, testOnlyAttack.Trim(), System.StringComparison.OrdinalIgnoreCase)) return a;
+            return null;
+        }
+
         float totalWeight = 0f;
         foreach (BossAttack a in moveset)
             if (distance >= a.minRange && distance <= a.maxRange) totalWeight += a.weight;
@@ -390,6 +409,7 @@ public class BossAI : MonoBehaviour
 
         // Lo lee RatKingAnimator para reproducir la animación del ataque.
         CurrentAttackShape = attack.shape;
+        CurrentAttackAnimState = attack.animationState;
         CurrentAttackDuration = Mathf.Max(0.1f, windup + attack.active + attack.recovery);
         AttackSerial++;
         if (weaponAnimationEnabled)
@@ -531,6 +551,7 @@ public class BossAI : MonoBehaviour
     private void DoHitCheck(BossAttack attack, float damage)
     {
         if (playerHitThisAttack || playerHealth == null) return;
+        if (testNoDamage) return;
         if (!IsPlayerInside(attack)) return;
 
         playerHitThisAttack = true;
@@ -571,7 +592,28 @@ public class BossAI : MonoBehaviour
 
         Vector3 toPlayer = player.position - GetHitCenter(attack);
         toPlayer.y = 0f;
-        return toPlayer.magnitude <= EffectiveRadius(attack) + playerRadius;
+        if (toPlayer.magnitude <= EffectiveRadius(attack) + playerRadius) return true;
+
+        // Embestida: la espada completa también cuenta, no solo el cuerpo del boss.
+        if (attack.shape == AttackShape.Charge && IsPlayerOnBlade()) return true;
+        return false;
+    }
+
+    // Distancia horizontal del jugador a la hoja (el segmento pivote-punta) menor al radio de la espada.
+    private bool IsPlayerOnBlade()
+    {
+        if (chargeBladeHitRadius <= 0f || weaponPivot == null || weaponTip == null) return false;
+
+        Vector3 a = weaponPivot.position; a.y = 0f;
+        Vector3 b = weaponTip.position; b.y = 0f;
+        Vector3 p = player.position; p.y = 0f;
+
+        Vector3 ab = b - a;
+        float lengthSqr = ab.sqrMagnitude;
+        float k = lengthSqr > 0.0001f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / lengthSqr) : 0f;
+        Vector3 closest = a + ab * k;
+
+        return (p - closest).magnitude <= chargeBladeHitRadius * hitboxSizeMultiplier + playerRadius;
     }
 
     // Centro de la esfera de daño (a la altura del jugador). No aplica al abanico.
