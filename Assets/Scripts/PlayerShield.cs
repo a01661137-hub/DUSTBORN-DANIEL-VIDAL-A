@@ -39,7 +39,7 @@ public class PlayerShield : MonoBehaviour
     [Tooltip("Cuánto dura la animación del parry. La animación se ajusta a este tiempo.")]
     [SerializeField] private float parryAnimDuration = 0.45f;
     [Tooltip("Velocidad de movimiento mientras haces el parry (0 = te quedas quieto, 1 = normal).")]
-    [SerializeField, Range(0f, 1f)] private float parryMoveMultiplier = 0.2f;
+    [SerializeField, Range(0f, 1f)] private float parryMoveSpeed = 0f;
 
     [Header("Visual (opcional)")]
     [SerializeField] private GameObject shieldVisual;
@@ -91,13 +91,20 @@ public class PlayerShield : MonoBehaviour
 
     private void Update()
     {
-        bool canGuard = !health.IsDead
-                        && !player.IsRolling
-                        && !player.IsDrinking
-                        && !player.IsClimbing
-                        && !player.ActionLocked
-                        && (armament == null || !armament.Enabled || (armament.IsArmed && !armament.IsDrawing))
-                        && Time.time >= guardLockedUntil;
+        bool freeToGuard = !health.IsDead
+                           && !player.IsRolling
+                           && !player.IsDrinking
+                           && !player.IsClimbing
+                           && !player.ActionLocked
+                           && Time.time >= guardLockedUntil;
+
+        // Con las armas guardadas (o sacándolas), subir el escudo las pone en las manos al instante, sin animación.
+        if (freeToGuard && armament != null && armament.Enabled && (!armament.IsArmed || armament.IsDrawing)
+            && Cursor.lockState == CursorLockMode.Locked && GameInput.GuardHeld(guardKey))
+            armament.InstantDraw();
+
+        bool canGuard = freeToGuard
+                        && (armament == null || !armament.Enabled || (armament.IsArmed && !armament.IsDrawing));
 
         bool wantsGuard = canGuard && GameInput.GuardHeld(guardKey);
 
@@ -128,7 +135,7 @@ public class PlayerShield : MonoBehaviour
         }
 
         // Durante el parry casi no te mueves.
-        if (IsGuarding) player.SpeedMultiplier = IsParrying ? parryMoveMultiplier : guardMoveMultiplier;
+        if (IsGuarding) player.SpeedMultiplier = IsParrying ? parryMoveSpeed : guardMoveMultiplier;
 
         if (IsGuarding) UpdateVisual();
     }

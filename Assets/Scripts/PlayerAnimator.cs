@@ -120,6 +120,7 @@ public class PlayerAnimator : MonoBehaviour
     // ---- Nombres de los estados del Animator (Base Layer). Si alguno se llama distinto en tu Animator, cámbialo aquí. ----
     private const string SpeedParameter = "Speed";
     private const string LocomotionState = "Locomotion";
+    private const string LocomotionArmedState = "LocomotionArmed"; // opcional: igual que Locomotion pero con el idle de pelea (armas en las manos)
     private const string StanceIdleState = "StanceIdle";
     private const string StanceForwardState = "StanceForward";
     private const string StanceBackState = "StanceBack";
@@ -170,6 +171,7 @@ public class PlayerAnimator : MonoBehaviour
     private float parryClipSpeed = 1f;
     private int lastStanceMode;        // 0 = normal, 1 = pasos de escudo en la Base Layer, 2 = capa de piernas
     private int guardTorsoLayerIndex = -1;
+    private bool hasArmedLoco;
     private int sideUpperIndex = -1;
     private bool sideUpperActive;
     private float sideUpperWeight;
@@ -263,6 +265,8 @@ public class PlayerAnimator : MonoBehaviour
         currentGetUpState = GetUpState;
         SetupGuardLayer();
         SetupGuardTorsoLayer();
+        hasArmedLoco = animator.HasState(0, Animator.StringToHash(LocomotionArmedState));
+        if (hasArmedLoco) Debug.Log("[Armas] Usando LocomotionArmed: idle de pelea cuando tiene las armas en las manos.", this);
         SetupSideUpperLayer();
         SetupDrawLayer();
         hasGuardStepStates = animator.HasState(0, Animator.StringToHash(GuardStepLeftState))
@@ -315,6 +319,7 @@ public class PlayerAnimator : MonoBehaviour
         UpdateSideUpperLayer(dt);
         UpdateGuardTorsoLayer(dt);
         UpdateDrawLayer(dt);
+        UpdateArmedLocomotion();
 
         // El primer estado que se reproduce es el inicial del Animator (Locomotion).
         if (defaultStateHash == 0)
@@ -839,6 +844,29 @@ public class PlayerAnimator : MonoBehaviour
 
         sideUpperWeight = Mathf.MoveTowards(sideUpperWeight, want ? 1f : 0f, dt / Mathf.Max(sideStepUpperBlendTime, 0.01f));
         animator.SetLayerWeight(sideUpperIndex, sideUpperWeight);
+    }
+
+    // Con las armas en las manos se usa LocomotionArmed (idle de pelea); sin ellas, Locomotion (el de siempre).
+    // Las dos usan el parámetro Speed y las mismas animaciones de caminar y correr; solo cambia el idle.
+    private void UpdateArmedLocomotion()
+    {
+        if (!hasArmedLoco || animator.IsInTransition(0)) return;
+
+        bool wantArmed = armament != null && armament.Enabled && armament.IsArmed && !armament.IsDrawing;
+        // Si el nombre de Locomotion no coincide (por ejemplo, un espacio al final), se usa el estado inicial del Animator.
+        int locoHash = Animator.StringToHash(LocomotionState);
+        if (!animator.HasState(0, locoHash) && defaultStateHash != 0) locoHash = defaultStateHash;
+        int armedHash = Animator.StringToHash(LocomotionArmedState);
+
+        AnimatorStateInfo cur = animator.GetCurrentAnimatorStateInfo(0);
+        bool inLoco = cur.shortNameHash == locoHash;
+        bool inArmed = cur.shortNameHash == armedHash;
+        if (!inLoco && !inArmed) return;
+        if (inArmed == wantArmed) return;
+
+        // Mismo punto del ciclo de caminar para que no dé un salto al cambiar.
+        float phase = cur.normalizedTime - Mathf.Floor(cur.normalizedTime);
+        animator.CrossFadeInFixedTime(wantArmed ? armedHash : locoHash, 0.25f, 0, phase * cur.length);
     }
 
     // Capa de sacar/guardar armas (cabeza, torso y brazos): se mezcla encima mientras las piernas siguen caminando.

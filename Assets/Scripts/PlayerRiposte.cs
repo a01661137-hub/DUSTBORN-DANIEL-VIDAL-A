@@ -45,6 +45,23 @@ public class PlayerRiposte : MonoBehaviour
     [Tooltip("Qué tan rápido gira Roach hacia el boss (grados por segundo).")]
     [SerializeField] private float turnSpeed = 720f;
 
+    [Header("Cámara lenta (frames del clip recortado)")]
+    [SerializeField] private bool slowMotionEnabled = true;
+    [Tooltip("Frame del clip RECORTADO en que empieza la cámara lenta (frame del original menos el frame donde empieza tu recorte). El pico del salto queda a la mitad entre Takeoff Frame e Impact Frame.")]
+    [SerializeField] private int slowStartFrame = 30;
+    [Tooltip("Frame del clip en que termina la cámara lenta.")]
+    [SerializeField] private int slowEndFrame = 54;
+    [Tooltip("Velocidad del tiempo durante la cámara lenta. 1 = normal, 0.25 = cuatro veces más lento.")]
+    [SerializeField, Range(0.05f, 1f)] private float slowMoScale = 0.25f;
+    [Tooltip("Segundos reales que tarda en entrar y salir de la cámara lenta.")]
+    [SerializeField] private float slowMoBlendTime = 0.06f;
+
+    [Header("Cámara que sigue el salto")]
+    [Tooltip("Segundos antes del despegue en que la cámara empieza a ir de perfil.")]
+    [SerializeField] private float cameraLeadTime = 0.15f;
+    [Tooltip("Segundos después del impacto en que la cámara sigue de perfil antes de soltarse.")]
+    [SerializeField] private float cameraHoldAfterImpact = 0.6f;
+
     [Header("Pruebas")]
     [Tooltip("Permite usar el ataque especial sin parry (el boss no necesita estar aturdido). Solo para probar.")]
     [SerializeField] private bool allowWithoutParry = false;
@@ -58,6 +75,9 @@ public class PlayerRiposte : MonoBehaviour
     private Coroutine routine;
 
     public bool IsActive => routine != null;
+    /// <summary>La cámara debe seguir el salto de perfil / tres cuartos.</summary>
+    public bool CameraActive { get; private set; }
+    private float baseFixedDelta;
     /// <summary>Sube 1 cada vez que empieza el ataque especial.</summary>
     public int SpecialSerial { get; private set; }
     // Todos los tiempos se dividen entre la velocidad: a 2 el ataque dura la mitad (animación, despegue e impacto).
@@ -155,6 +175,17 @@ public class PlayerRiposte : MonoBehaviour
             t += Time.deltaTime;
             Vector3 target = transform.position;
 
+            // La cámara va de perfil desde un poco antes del despegue hasta un rato después del impacto.
+            CameraActive = t >= takeoff - cameraLeadTime && t <= impact + cameraHoldAfterImpact;
+
+            // Cámara lenta entre dos frames del clip (t ya avanza con el tiempo escalado, igual que la animación).
+            if (slowMotionEnabled)
+            {
+                float frame = t * clipFps * Speed;
+                bool inSlow = frame >= slowStartFrame && frame <= slowEndFrame;
+                SetTimeScale(inSlow ? slowMoScale : 1f);
+            }
+
             // Mira al boss todo el tiempo.
             Vector3 look = boss.transform.position - transform.position;
             look.y = 0f;
@@ -190,11 +221,29 @@ public class PlayerRiposte : MonoBehaviour
         }
 
         // Si algo cortó el ataque antes del impacto, no hay golpe.
+        RestoreTime();
+        CameraActive = false;
         IgnoreBossColliders(false);
         player.IsSpecialAttacking = false;
         player.ActionLocked = false;
         routine = null;
         Finished?.Invoke();
+    }
+
+    // Cambia la velocidad del tiempo con una transición corta (en segundos reales).
+    private void SetTimeScale(float target)
+    {
+        if (baseFixedDelta <= 0f) baseFixedDelta = Time.fixedDeltaTime;
+        float step = (1f - slowMoScale) / Mathf.Max(0.01f, slowMoBlendTime) * Time.unscaledDeltaTime;
+        Time.timeScale = Mathf.MoveTowards(Time.timeScale, target, step);
+        Time.fixedDeltaTime = baseFixedDelta * Time.timeScale;
+    }
+
+    private void RestoreTime()
+    {
+        if (baseFixedDelta <= 0f) return;
+        Time.timeScale = 1f;
+        Time.fixedDeltaTime = baseFixedDelta;
     }
 
     private void DoImpact()
@@ -244,6 +293,8 @@ public class PlayerRiposte : MonoBehaviour
 
     private void OnDisable()
     {
+        RestoreTime();
+        CameraActive = false;
         IgnoreBossColliders(false);
         if (routine != null && player != null)
         {

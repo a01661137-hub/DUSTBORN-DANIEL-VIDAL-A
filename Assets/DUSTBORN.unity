@@ -922,6 +922,12 @@ MonoBehaviour:
   climbPivotHeight: 0.6
   climbExtraDistance: 4
   climbBlendTime: 0.4
+  specialYawOffset: 60
+  specialCamPitch: 28
+  specialDistanceChange: -1.5
+  specialPivotHeight: 0.4
+  specialTurnSpeed: 6
+  specialBlendTime: 0.25
   freezeOnKnockdown: 1
   freezeDuringGetUp: 1
   releaseLockOnKnockdown: 1
@@ -3273,7 +3279,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1243294881
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3456,7 +3462,7 @@ MonoBehaviour:
   mirrorSlash: 0
   showPreview: 1
   attacksEnabled: 1
-  testOnlyAttack: Zarpazo
+  testOnlyAttack: 
   testNoDamage: 1
   animatorControlsWeapon: 1
   phase2ClipFrames: 554
@@ -3500,7 +3506,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 84570473216e3824dbb705d5e59225ec, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Health
-  maxHealth: 100
+  maxHealth: 10000
   destroyOnDeath: 0
   destroyDelay: 0.5
 --- !u!143 &1243294884
@@ -4639,7 +4645,7 @@ MonoBehaviour:
   parryWindow: 0.25
   parryCooldown: 0.8
   parryAnimDuration: 1
-  parryMoveMultiplier: 0.2
+  parryMoveSpeed: 0
   shieldVisual: {fileID: 575439843}
   visibleWhenIdle: 1
   blockColor: {r: 1, g: 1, b: 1, a: 1}
@@ -5092,6 +5098,13 @@ MonoBehaviour:
   maxStartDistance: 18
   staggerAfterImpact: 0.8
   turnSpeed: 720
+  slowMotionEnabled: 1
+  slowStartFrame: 30
+  slowEndFrame: 54
+  slowMoScale: 0.25
+  slowMoBlendTime: 0.06
+  cameraLeadTime: 0.15
+  cameraHoldAfterImpact: 0.6
   allowWithoutParry: 0
 --- !u!1001 &1655798724
 PrefabInstance:

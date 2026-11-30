@@ -48,6 +48,19 @@ public class ThirdPersonCamera : MonoBehaviour
     [Tooltip("Qué tan rápido pasa de la vista normal a la de escalar (segundos aprox).")]
     [SerializeField] private float climbBlendTime = 0.3f;
 
+    [Header("Ataque especial")]
+    [Tooltip("Ángulo de la cámara respecto a la línea Roach-jefe mientras Roach salta. 90 = perfil, 45-60 = tres cuartos.")]
+    [SerializeField] private float specialYawOffset = 60f;
+    [Tooltip("Inclinación de la cámara durante el salto (grados). 0 = a la altura de Roach, 25-35 = vista desde arriba tipo 3/4 cenital.")]
+    [SerializeField] private float specialCamPitch = 28f;
+    [Tooltip("Metros que se acerca (negativo) o se aleja (positivo) la cámara durante el salto. -1.5 = zoom a Roach.")]
+    [SerializeField] private float specialDistanceChange = -1.5f;
+    [Tooltip("Altura (desde los pies) a la que apunta la cámara durante el salto. Más bajo = Roach sube en la pantalla y queda más centrado. Prueba entre 0.3 y 1.0.")]
+    [SerializeField] private float specialPivotHeight = 0.6f;
+    [Tooltip("Qué tan rápido gira la cámara hacia el perfil (más = más rápido).")]
+    [SerializeField] private float specialTurnSpeed = 6f;
+    [SerializeField] private float specialBlendTime = 0.25f;
+
     [Header("Derribo")]
     [Tooltip("Mientras Roach está derribado, la cámara no se puede mover (ni con el mouse ni siguiendo al enemigo fijado).")]
     [SerializeField] private bool freezeOnKnockdown = true;
@@ -64,6 +77,9 @@ public class ThirdPersonCamera : MonoBehaviour
     private LockOnTarget lockedTarget;
     private float lockDistanceBlend;
     private float climbBlend;
+    private PlayerRiposte riposte;
+    private float specialBlend;
+    private float specialSide;
 
     private float shakeTimeLeft;
     private float shakeTotal = 1f;
@@ -100,6 +116,7 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             pivotPosition = target.position + pivotOffset;
             playerController = target.GetComponentInParent<PlayerController>();
+            riposte = target.GetComponentInParent<PlayerRiposte>();
         }
 
         SetCursorLocked(true);
@@ -121,14 +138,22 @@ public class ThirdPersonCamera : MonoBehaviour
         // Al escalar el cuerpo queda más abajo que al caminar: la cámara apunta más bajo para centrarlo.
         bool climbing = playerController != null && playerController.IsClimbing;
         climbBlend = Mathf.MoveTowards(climbBlend, climbing ? 1f : 0f, Time.deltaTime / Mathf.Max(0.01f, climbBlendTime));
+        // Ataque especial: el blend se calcula aquí para que el pivote también baje.
+        Transform specialBoss = riposte != null && riposte.CameraActive ? riposte.Target : null;
+        specialBlend = Mathf.MoveTowards(specialBlend, specialBoss != null ? 1f : 0f, Time.unscaledDeltaTime / Mathf.Max(0.01f, specialBlendTime));
+
         Vector3 offset = pivotOffset;
         offset.y = Mathf.Lerp(pivotOffset.y, climbPivotHeight, climbBlend);
+        offset.y = Mathf.Lerp(offset.y, specialPivotHeight, specialBlend);
 
         pivotPosition = Vector3.SmoothDamp(
             pivotPosition, target.position + offset, ref pivotVelocity, followSmoothTime);
 
+        // Ataque especial: la cámara sigue a Roach de perfil / tres cuartos mientras salta (no depende de la cámara lenta).
         // Derribado: la cámara se queda como está (sigue a Roach pero no gira).
-        if (CameraFrozen)
+        if (specialBoss != null)
+            UpdateSpecialRotation(specialBoss);
+        else if (CameraFrozen)
         {
             // Si estaba fijada al enemigo, se suelta en el momento del golpe. Yaw y pitch no cambian.
             if (releaseLockOnKnockdown && lockedTarget != null) lockedTarget = null;
@@ -143,7 +168,9 @@ public class ThirdPersonCamera : MonoBehaviour
 
         // Con la cámara fijada se aleja un poco para que quepa un jefe grande.
         lockDistanceBlend = Mathf.MoveTowards(lockDistanceBlend, lockedTarget != null ? 1f : 0f, Time.deltaTime * 2f);
-        float currentDistance = distance + lockOnExtraDistance * lockDistanceBlend + climbExtraDistance * climbBlend;
+        float currentDistance = distance + lockOnExtraDistance * lockDistanceBlend + climbExtraDistance * climbBlend + specialDistanceChange * specialBlend;
+
+        if (specialBoss == null && specialBlend <= 0f) specialSide = 0f;
 
         float finalDistance = currentDistance;
         if (Physics.SphereCast(pivotPosition, collisionRadius, direction, out RaycastHit hit,
@@ -162,6 +189,27 @@ public class ThirdPersonCamera : MonoBehaviour
             float falloff = Mathf.Clamp01(shakeTimeLeft / shakeTotal);
             transform.position += Random.insideUnitSphere * shakeMagnitude * falloff;
         }
+    }
+
+    // Durante el salto: la cámara gira hacia un lado de la línea Roach-jefe (perfil o tres cuartos) y sigue a Roach.
+    private void UpdateSpecialRotation(Transform boss)
+    {
+        Vector3 dir = boss.position - target.position;
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 0.01f) return;
+
+        float baseYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+
+        // Se queda del lado en el que ya estaba la cámara, para que no cruce al otro lado de golpe.
+        if (specialSide == 0f)
+        {
+            float d = Mathf.DeltaAngle(baseYaw, yaw);
+            specialSide = d >= 0f ? 1f : -1f;
+        }
+
+        float k = 1f - Mathf.Exp(-specialTurnSpeed * Time.unscaledDeltaTime);
+        yaw = Mathf.LerpAngle(yaw, baseYaw + specialSide * specialYawOffset, k);
+        pitch = Mathf.Lerp(pitch, Mathf.Clamp(specialCamPitch, minPitch, maxPitch), k);
     }
 
     private void UpdateFreeRotation()
