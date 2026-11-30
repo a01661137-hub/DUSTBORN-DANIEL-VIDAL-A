@@ -23,9 +23,9 @@ MonoBehaviour:
     radius: 2
   heavyAttack:
     damage: 45
-    staminaCost: 30
-    windup: 0.45
+    staminaCost: 45
+    windup: 1.1
     active: 0.2
-    recovery: 0.55
+    recovery: 0.33
     reach: 3.5
-    radius: 2.5
+    radius: 3.5

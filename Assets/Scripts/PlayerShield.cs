@@ -50,6 +50,7 @@ public class PlayerShield : MonoBehaviour
 
     private PlayerController player;
     private Health health;
+    private PlayerArmament armament;
     private Material shieldMaterial;
 
     private float parryEndTime;
@@ -74,6 +75,7 @@ public class PlayerShield : MonoBehaviour
     {
         player = GetComponent<PlayerController>();
         health = GetComponent<Health>();
+        armament = GetComponent<PlayerArmament>();
 
         if (shieldVisual != null)
         {
@@ -92,7 +94,9 @@ public class PlayerShield : MonoBehaviour
         bool canGuard = !health.IsDead
                         && !player.IsRolling
                         && !player.IsDrinking
+                        && !player.IsClimbing
                         && !player.ActionLocked
+                        && (armament == null || !armament.Enabled || (armament.IsArmed && !armament.IsDrawing))
                         && Time.time >= guardLockedUntil;
 
         bool wantsGuard = canGuard && GameInput.GuardHeld(guardKey);

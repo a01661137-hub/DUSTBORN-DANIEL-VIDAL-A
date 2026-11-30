@@ -56,6 +56,32 @@ public class PlayerAnimator : MonoBehaviour
     [Tooltip("Mezcla al terminar el derribo o al levantarte.")]
     [SerializeField] private float exitCrossFade = 0.25f;
 
+    [Header("Escalar")]
+    [Tooltip("Velocidad de la animación al escalar cuando mueves el stick al máximo. 1 = normal.")]
+    [SerializeField, Min(0.1f)] private float climbAnimSpeed = 1f;
+    [SerializeField] private float climbCrossFade = 0.1f;
+    [SerializeField] private float climbExitCrossFade = 0.15f;
+
+    [Header("Sacar armas")]
+    [SerializeField] private float drawCrossFade = 0.1f;
+    [Tooltip("Capa con máscara de cabeza, torso y brazos para sacar/guardar las armas sin dejar de caminar. Debe tener los estados Draw y Sheathe. Si no existe, se usa la animación de cuerpo completo.")]
+    [SerializeField] private string drawLayerName = "Draw Layer";
+    [SerializeField] private float drawLayerBlendTime = 0.12f;
+    [Tooltip("Marcado: el clip del estado Sheathe ya es la animación de guardar (creado al revés) y se reproduce normal, con Speed 1. Desmarcado: Sheathe usa el mismo clip de Draw con Speed -1.")]
+    [SerializeField] private bool sheatheClipIsReversed = true;
+    [Tooltip("Mezcla al terminar de sacar las armas para volver a caminar.")]
+    [SerializeField] private float drawExitCrossFade = 0.25f;
+
+    [Header("Salto")]
+    [Tooltip("Velocidad de la animación del salto parado, como múltiplo de la que ajusta el código al tiempo en el aire. 1 = normal, 1.3 = más rápida, 0.8 = más lenta.")]
+    [SerializeField, Min(0.1f)] private float jumpAnimSpeed = 1f;
+    [Tooltip("Lo mismo, para el salto corriendo.")]
+    [SerializeField, Min(0.1f)] private float jumpRunAnimSpeed = 1f;
+    [Tooltip("Mezcla al empezar el salto (segundos).")]
+    [SerializeField] private float jumpCrossFade = 0.08f;
+    [Tooltip("Mezcla al aterrizar y volver a caminar / correr (segundos).")]
+    [SerializeField] private float jumpExitCrossFade = 0.15f;
+
     [Header("Muerte")]
     [Tooltip("Mezcla al pasar a la animación de muerte (segundos).")]
     [SerializeField] private float deathCrossFade = 0.1f;
@@ -81,6 +107,11 @@ public class PlayerAnimator : MonoBehaviour
     [SerializeField] private float guardLayerBlendTime = 0.1f;
     [Tooltip("Capa opcional con máscara de SOLO cabeza y torso, para los pasos de lado con el escudo arriba y la cámara fijada: la Base Layer da las piernas (estados GuardStepLeft/Right) y esta capa pone encima el torso y la cabeza de la pose de locked idle. Debe tener un estado StanceIdle con la animación de locked idle.")]
     [SerializeField] private string guardTorsoLayerName = "Guard Torso";
+    [Header("Pasos de lado sin escudo: solo las piernas (capa con máscara de cabeza, torso y brazos)")]
+    [Tooltip("Capa con máscara de cabeza, torso y brazos. Debe tener un estado StanceIdle con el clip que quieres para esa parte del cuerpo (el de StanceForward). Con la cámara fijada y sin escudo, los pasos de lado usan GuardStepLeft/Right solo para las piernas y esta capa pone encima cabeza, torso y brazos. Si la capa no existe, todo queda como antes.")]
+    [SerializeField] private string sideStepUpperLayerName = "Side Step Upper";
+    [SerializeField] private float sideStepUpperBlendTime = 0.1f;
+
     [Tooltip("Marcado: con la cámara fijada y SIN escudo, los pasos de lado también usan GuardStepLeft/Right (piernas) con el torso y la cabeza de la pose de locked idle. Desmarcado: usan StanceLeft/StanceRight como antes.")]
     [SerializeField] private bool sideStepLegsWithoutShield = true;
     [Tooltip("Marcado: al subir el escudo SIN cámara fijada, piernas y torso usan la misma pose de pelea que con la cámara fijada (quieto y caminando hacia adelante). Desmarcado: usan caminar normal.")]
@@ -105,12 +136,19 @@ public class PlayerAnimator : MonoBehaviour
     private const string AttackLightState = "AttackLight";
     private const string AttackLight2State = "AttackLight2";
     private const string AttackLight3State = "AttackLight3";
+    private const string AttackHeavyState = "AttackHeavy"; // ataque pesado (gatillo derecho / F sin escudo)
     private const string KnockdownState = "Knockdown";
     private const string GetUpState = "GetUp";
     private const string KnockdownZarpazoState = "KnockdownZarpazo"; // opcional
     private const string GetUpZarpazoState = "GetUpZarpazo";         // opcional
     private const string GuardState = "Guard";
     private const string GuardHitState = "GuardHit";
+    private const string SpecialState = "SpecialAttack"; // salto con golpe hacia abajo tras un parry exitoso
+    private const string SheatheState = "Sheathe"; // guardar armas: el mismo clip de Draw con Speed -1 (opcional)
+    private const string DrawState = "Draw"; // sacar espada y escudo de la espalda (opcional)
+    private const string ClimbState = "Climb"; // animación de desplazarse pegado a la pared (opcional)
+    private const string JumpState = "Jump";       // salto estando parado o caminando
+    private const string JumpRunState = "JumpRun"; // salto corriendo (opcional: si no existe usa Jump)
     private const string DeathState = "Death"; // opcional: sin él Roach se queda en la pose en que muera
     private const string ParryState = "Parry"; // opcional: sin él el parry funciona pero sin animación
     private const float ParryCrossFade = 0.05f;
@@ -132,6 +170,9 @@ public class PlayerAnimator : MonoBehaviour
     private float parryClipSpeed = 1f;
     private int lastStanceMode;        // 0 = normal, 1 = pasos de escudo en la Base Layer, 2 = capa de piernas
     private int guardTorsoLayerIndex = -1;
+    private int sideUpperIndex = -1;
+    private bool sideUpperActive;
+    private float sideUpperWeight;
     private float guardTorsoWeight;
     private bool guardTorsoActive;
     private int guardLayerIndex = -1;   // -1 = no hay capa de brazos: el escudo usa el cuerpo completo
@@ -151,6 +192,25 @@ public class PlayerAnimator : MonoBehaviour
     private PlayerController player;
     private PlayerShield shield;
     private Health health;
+    private bool wasClimbing;
+    private PlayerArmament armament;
+    private bool drawAnimAvailable;
+    private bool wasSpecial;
+    private float specialClipSpeed = 1f;
+    private bool wasDrawing;
+    private int drawLayerIndex = -1;
+    private bool drawLayerHasSheathe;
+    private bool drawLayerActive;
+    private float drawLayerWeight;
+    private bool drawReverse;
+    private bool useSheatheState;
+    private string currentDrawState = "Draw";
+    private float drawClipSpeed = 1f;
+    private float climbEnterTime;
+    private int lastJumpSerial;
+    private string currentJumpState;
+    private float jumpClipSpeed = 1f;
+    private bool warnedJump;
     private bool deathStarted;
     private bool deathReached;
     private bool deathAnimAvailable;
@@ -203,11 +263,16 @@ public class PlayerAnimator : MonoBehaviour
         currentGetUpState = GetUpState;
         SetupGuardLayer();
         SetupGuardTorsoLayer();
+        SetupSideUpperLayer();
+        SetupDrawLayer();
         hasGuardStepStates = animator.HasState(0, Animator.StringToHash(GuardStepLeftState))
                              && animator.HasState(0, Animator.StringToHash(GuardStepRightState));
+        armament = GetComponent<PlayerArmament>();
+        drawAnimAvailable = animator.HasState(0, Animator.StringToHash(DrawState));
         parryAnimAvailable = animator.HasState(0, Animator.StringToHash(ParryState));
         deathAnimAvailable = animator.HasState(0, Animator.StringToHash(DeathState));
         if (shield != null) lastParrySerial = shield.ParrySerial;
+        if (player != null) lastJumpSerial = player.JumpSerial;
         hasWalkRollState = animator.HasState(0, Animator.StringToHash(RollWalkState));
         guardAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardState));
         guardHitAnimAvailable = animator.HasState(0, Animator.StringToHash(GuardHitState));
@@ -247,7 +312,9 @@ public class PlayerAnimator : MonoBehaviour
         if (dt <= 0f) return;
 
         UpdateGuardLayer(dt);
+        UpdateSideUpperLayer(dt);
         UpdateGuardTorsoLayer(dt);
+        UpdateDrawLayer(dt);
 
         // El primer estado que se reproduce es el inicial del Animator (Locomotion).
         if (defaultStateHash == 0)
@@ -325,6 +392,160 @@ public class PlayerAnimator : MonoBehaviour
             if (gettingUp) HoldState(currentGetUpState, 0.99f);
             animator.speed = gettingUp ? getUpClipSpeed : knockdownClipSpeed;
             return; // mientras estás en el suelo no se toca el Blend Tree
+        }
+
+        // Ataque especial (contraataque tras el parry): una sola animación de cuerpo completo ajustada a su duración.
+        bool special = player != null && player.IsSpecialAttacking;
+        if (special && animator.HasState(0, Animator.StringToHash(SpecialState)))
+        {
+            if (!wasSpecial)
+            {
+                wasSpecial = true;
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(SpecialState, 0.08f, 0, 0f);
+                specialClipSpeed = MeasureClipSpeed(player.SpecialDuration, SpecialState, 3f);
+            }
+            else
+            {
+                HoldState(SpecialState, 0.99f);
+            }
+
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = 0.3f;
+            animator.speed = specialClipSpeed;
+            return;
+        }
+        if (wasSpecial)
+        {
+            wasSpecial = false;
+            animator.speed = 1f;
+        }
+
+        // Escalar: una sola animación para cualquier dirección. Quieta cuando no mueves el stick.
+        bool climbing = player != null && player.IsClimbing && player.ClimbPoseReady;
+        if (climbing && animator.HasState(0, Animator.StringToHash(ClimbState)))
+        {
+            if (!wasClimbing)
+            {
+                wasClimbing = true;
+                climbEnterTime = Time.time;
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(ClimbState, climbCrossFade, 0, 0f);
+            }
+            else
+            {
+                HoldState(ClimbState, 0f);
+            }
+
+            stance = StanceState.None; // al soltarte se vuelve a elegir la pose de pelea
+            exitPending = true;
+            exitFade = climbExitCrossFade;
+
+            float climbSpeed = player.ClimbInput * climbAnimSpeed;
+            // Al agarrarte la animación avanza un instante, para que la mezcla de entrada termine aunque estés quieto.
+            if (Time.time < climbEnterTime + climbCrossFade + 0.05f) climbSpeed = Mathf.Max(climbSpeed, 1f);
+            animator.speed = climbSpeed;
+            return;
+        }
+        if (wasClimbing)
+        {
+            wasClimbing = false;
+            animator.speed = 1f;
+        }
+
+        // Sacar las armas de la espalda: reproduce "Draw" ajustada a la duración que pone PlayerArmament.
+        bool drawing = armament != null && armament.IsDrawing;
+        if (drawing && drawAnimAvailable && drawLayerIndex < 0)
+        {
+            if (!wasDrawing)
+            {
+                wasDrawing = true;
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                drawReverse = armament.IsSheathing;
+                useSheatheState = drawReverse && animator.HasState(0, Animator.StringToHash(SheatheState));
+                currentDrawState = useSheatheState ? SheatheState : DrawState;
+                animator.speed = 1f;
+                // Guardar las armas = el mismo clip al revés: empieza en el último frame y retrocede.
+                // Sin mezcla: con velocidad negativa el Animator también corre la mezcla al revés y nunca llega al clip.
+                // Como Draw termina en la pose de reposo, el salto al último frame no se nota.
+                if (useSheatheState && sheatheClipIsReversed) animator.CrossFadeInFixedTime(SheatheState, drawCrossFade, 0, 0f); // clip ya invertido: se reproduce normal
+                else if (useSheatheState) animator.CrossFade(SheatheState, 0.05f, 0, 1f); // estado con Speed -1: empieza al final y retrocede
+                else if (drawReverse) animator.Play(DrawState, 0, 1f);
+                else animator.CrossFadeInFixedTime(DrawState, drawCrossFade, 0, 0f);
+                drawClipSpeed = MeasureClipSpeed(armament.DrawDuration);
+            }
+            else
+            {
+                bool playsBackwards = drawReverse && !(useSheatheState && sheatheClipIsReversed);
+                HoldState(currentDrawState, playsBackwards ? 0.01f : 0.99f);
+            }
+
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = drawExitCrossFade;
+            animator.speed = (drawReverse && !useSheatheState) ? -drawClipSpeed : drawClipSpeed;
+            // (con estado Sheathe, el sentido lo decide el propio estado: Speed -1 o clip ya invertido)
+            return;
+        }
+        if (wasDrawing)
+        {
+            wasDrawing = false;
+            animator.speed = 1f;
+        }
+
+        // Salto: parado/caminando usa "Jump", corriendo usa "JumpRun". La animación se ajusta al tiempo en el aire.
+        bool jumping = player != null && player.IsJumping;
+        if (jumping && player.JumpSerial != lastJumpSerial)
+        {
+            lastJumpSerial = player.JumpSerial;
+            string wanted = player.JumpIsRun && animator.HasState(0, Animator.StringToHash(JumpRunState)) ? JumpRunState : JumpState;
+            currentJumpState = animator.HasState(0, Animator.StringToHash(wanted)) ? wanted : null;
+
+            if (currentJumpState != null)
+            {
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                animator.CrossFadeInFixedTime(currentJumpState, jumpCrossFade, 0, 0f);
+                jumpClipSpeed = MeasureClipSpeed(player.JumpAirTime, currentJumpState, 3f)
+                                * (currentJumpState == JumpRunState ? jumpRunAnimSpeed : jumpAnimSpeed);
+            }
+            else if (!warnedJump)
+            {
+                warnedJump = true;
+                Debug.LogWarning("PlayerAnimator: el Animator no tiene un estado llamado '" + JumpState + "' en Base Layer. El salto funciona pero sin animación.", this);
+            }
+        }
+
+        if (jumping && currentJumpState != null)
+        {
+            stance = StanceState.None; // al aterrizar se vuelve a elegir la pose de pelea
+            exitPending = true;
+            exitFade = jumpExitCrossFade;
+            HoldState(currentJumpState, 0.99f);
+            animator.speed = jumpClipSpeed;
+            return;
         }
 
         // Esquivar: al empezar el roll se reproduce su animación, ajustada a la duración real.
@@ -413,6 +634,10 @@ public class PlayerAnimator : MonoBehaviour
                 attackState = AttackLight2State;
             else if (combat.CurrentComboStep == 2 && animator.HasState(0, Animator.StringToHash(AttackLight3State)))
                 attackState = AttackLight3State;
+
+            // Ataque pesado (gatillo derecho sin escudo): usa su propia animación si existe.
+            if (combat.CurrentAttackIsHeavy && animator.HasState(0, Animator.StringToHash(AttackHeavyState)))
+                attackState = AttackHeavyState;
 
             currentAttackStateName = attackState;
             animator.CrossFadeInFixedTime(attackState, attackCrossFade, 0, 0f);
@@ -563,7 +788,9 @@ public class PlayerAnimator : MonoBehaviour
     {
         if (guardTorsoLayerIndex < 0) return;
 
-        bool want = (guardLayerActive || sideStepLegsWithoutShield) && player != null && player.IsLockedOn
+        // Sin escudo y con la capa "Side Step Upper", esa capa se encarga (con brazos); esta solo entra con el escudo arriba.
+        bool torsoForUnarmed = sideStepLegsWithoutShield && sideUpperIndex < 0;
+        bool want = (guardLayerActive || torsoForUnarmed) && player != null && player.IsLockedOn
                     && (stance == StanceState.Left || stance == StanceState.Right);
 
         if (want && !guardTorsoActive)
@@ -573,6 +800,99 @@ public class PlayerAnimator : MonoBehaviour
         float step = dt / Mathf.Max(guardLayerBlendTime, 0.01f);
         guardTorsoWeight = Mathf.MoveTowards(guardTorsoWeight, want ? 1f : 0f, step);
         animator.SetLayerWeight(guardTorsoLayerIndex, guardTorsoWeight);
+    }
+
+    // Cabeza, torso y brazos del clip de StanceForward: entran en los pasos de lado sin escudo (cámara fijada).
+    private void SetupSideUpperLayer()
+    {
+        sideUpperIndex = -1;
+        if (string.IsNullOrEmpty(sideStepUpperLayerName)) return;
+
+        int index = animator.GetLayerIndex(sideStepUpperLayerName);
+        if (index <= 0)
+        {
+            Debug.Log("[Piernas] No hay capa '" + sideStepUpperLayerName + "' en el Animator: los pasos de lado usan el cuerpo completo de GuardStepLeft/Right.", this);
+            return;
+        }
+        if (!animator.HasState(index, Animator.StringToHash(sideStepUpperLayerName + "." + StanceIdleState)))
+        {
+            Debug.LogWarning("[Piernas] La capa '" + sideStepUpperLayerName + "' necesita un estado llamado '" + StanceIdleState + "'.", this);
+            return;
+        }
+
+        sideUpperIndex = index;
+        animator.SetLayerWeight(index, 0f);
+    }
+
+    private void UpdateSideUpperLayer(float dt)
+    {
+        if (sideUpperIndex < 0) return;
+
+        bool want = sideStepLegsWithoutShield && player != null && player.IsLockedOn
+                    && (stance == StanceState.Left || stance == StanceState.Right)
+                    && !guardLayerActive && !drawLayerActive
+                    && !player.IsRolling && !player.IsKnockedDown && !player.IsClimbing;
+
+        if (want && !sideUpperActive)
+            animator.PlayInFixedTime(Animator.StringToHash(sideStepUpperLayerName + "." + StanceIdleState), sideUpperIndex, 0f);
+        sideUpperActive = want;
+
+        sideUpperWeight = Mathf.MoveTowards(sideUpperWeight, want ? 1f : 0f, dt / Mathf.Max(sideStepUpperBlendTime, 0.01f));
+        animator.SetLayerWeight(sideUpperIndex, sideUpperWeight);
+    }
+
+    // Capa de sacar/guardar armas (cabeza, torso y brazos): se mezcla encima mientras las piernas siguen caminando.
+    private void SetupDrawLayer()
+    {
+        drawLayerIndex = -1;
+        if (string.IsNullOrEmpty(drawLayerName)) return;
+
+        int index = animator.GetLayerIndex(drawLayerName);
+        if (index <= 0)
+        {
+            // sin capa: se usa el cuerpo completo
+            Debug.Log("[Armas] No encontré la capa '" + drawLayerName + "' en el Animator: sacar armas usa el cuerpo completo (por eso las piernas se quedan quietas).", this);
+            return;
+        }
+
+        if (!animator.HasState(index, Animator.StringToHash(drawLayerName + "." + DrawState)))
+        {
+            Debug.LogWarning("PlayerAnimator: la capa '" + drawLayerName + "' no tiene un estado llamado '" + DrawState +
+                             "'. Sacar armas usa la animación de cuerpo completo.", this);
+            return;
+        }
+
+        drawLayerHasSheathe = animator.HasState(index, Animator.StringToHash(drawLayerName + "." + SheatheState));
+        drawLayerIndex = index;
+        Debug.Log("[Armas] Usando la capa '" + drawLayerName + "' (índice " + index + ")" + (drawLayerHasSheathe ? " con Sheathe." : ", sin estado Sheathe en la capa."), this);
+        animator.SetLayerWeight(index, 0f);
+    }
+
+    private void UpdateDrawLayer(float dt)
+    {
+        if (drawLayerIndex < 0) return;
+
+        bool want = armament != null && armament.IsDrawing
+                    && (health == null || !health.IsDead)
+                    && player != null && !player.IsKnockedDown && !player.IsClimbing;
+
+        if (want && !drawLayerActive)
+        {
+            bool reverse = armament.IsSheathing;
+            string state = DrawState;
+            float startTime = 0f;
+            if (reverse && drawLayerHasSheathe)
+            {
+                state = SheatheState;
+                if (!sheatheClipIsReversed) startTime = 1f; // mismo clip con Speed -1: empieza al final y retrocede
+            }
+            int hash = Animator.StringToHash(drawLayerName + "." + state);
+            animator.Play(hash, drawLayerIndex, startTime);
+        }
+        drawLayerActive = want;
+
+        drawLayerWeight = Mathf.MoveTowards(drawLayerWeight, want ? 1f : 0f, dt / Mathf.Max(drawLayerBlendTime, 0.01f));
+        animator.SetLayerWeight(drawLayerIndex, drawLayerWeight);
     }
 
     // Brazos del escudo: la capa entra al subir el escudo y sale al bajarlo; el resto del cuerpo no se toca.

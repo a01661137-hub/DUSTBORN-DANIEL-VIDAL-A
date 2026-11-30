@@ -109,6 +109,42 @@ public static class GameInput
         return Input.GetKeyDown(key);
     }
 
+    /// <summary>Ataque especial (contraataque tras un parry): tecla (G) o gatillo izquierdo (LT).</summary>
+    public static bool SpecialDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.leftTrigger.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
+    /// <summary>Ataque pesado: tecla (F) o gatillo derecho (RT). Es el mismo botón del parry; PlayerShield lo usa con el escudo arriba y PlayerCombat sin él.</summary>
+    public static bool HeavyDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.rightTrigger.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
+    /// <summary>Agarrarse a una pared / soltarse: tecla (E) o Y.</summary>
+    public static bool ClimbDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.buttonNorth.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
+    /// <summary>Saltar: tecla (Espacio) o A.</summary>
+    public static bool JumpDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.buttonSouth.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
     /// <summary>Rodar: tecla o B (solo toque).</summary>
     public static bool RollDown(KeyCode key)
     {
@@ -123,6 +159,15 @@ public static class GameInput
     {
 #if ENABLE_INPUT_SYSTEM
         if (Pad != null && Pad.buttonWest.wasPressedThisFrame) return true;
+#endif
+        return Input.GetKeyDown(key);
+    }
+
+    /// <summary>Sacar / guardar las armas: tecla o D-pad arriba.</summary>
+    public static bool ArmDown(KeyCode key)
+    {
+#if ENABLE_INPUT_SYSTEM
+        if (Pad != null && Pad.dpad.up.wasPressedThisFrame) return true;
 #endif
         return Input.GetKeyDown(key);
     }

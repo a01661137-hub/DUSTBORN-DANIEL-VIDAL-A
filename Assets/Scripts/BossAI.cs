@@ -25,6 +25,14 @@ public class BossAttack
     [Tooltip("Nombre del estado del Animator para este ataque. Vacío = el estado normal del zarpazo (Attack). Úsalo para el zarpazo con salto.")]
     public string animationState = "";
 
+    [Tooltip("Frames de la animación en los que sale polvo EXTRA (además del polvo del golpe). Ejemplo: 160. Vacío = ninguno.")]
+    public int[] extraDustFrames = new int[0];
+    [Tooltip("Fps del clip, para convertir los frames de arriba a segundos.")]
+    public float clipFps = 60f;
+
+    [Tooltip("Marcado: mientras dura la ventana de golpe (Active) sale polvo siguiendo la punta de la espada, en curva, en vez de una sola nube al final. Pensado para el Barrido.")]
+    public bool dustTrail = false;
+
     [Header("Cuándo se usa (distancia al jugador)")]
     public float minRange = 3f;
     public float maxRange = 7f;
@@ -47,6 +55,16 @@ public class BossAttack
 
     [Header("Solo Charge (Embestida)")]
     public float lungeDistance = 22f; // cuánto avanza el boss (la zona marcada en el piso)
+    [Tooltip("Marcado: el boss avanza lo que se desplaza el clip (se necesita que el clip NO tenga Bake Into Pose en Position XZ). Lunge Distance y Charge Extra Distance se ignoran. La velocidad la da la duración del ataque.")]
+    public bool useAnimationMotion = false;
+    [Header("Giro al terminar (opcional, Embestida)")]
+    [Tooltip("Estado del Animator con el giro de 180° que se reproduce al terminar el ataque (por ejemplo TurnAround). Vacío = sin giro.")]
+    public string turnAroundState = "";
+    [Tooltip("Frames del clip del giro.")]
+    public int turnClipFrames = 132;
+    public float turnClipFps = 60f;
+    [Tooltip("Con Use Animation Motion: solo usa el avance hacia adelante del clip y descarta el desvío lateral (para que corra recto).")]
+    public bool straightAnimationMotion = true;
 }
 
 /// <summary>
@@ -56,7 +74,7 @@ public class BossAttack
 [RequireComponent(typeof(CharacterController), typeof(Health))]
 public class BossAI : MonoBehaviour
 {
-    private enum State { Idle, Chase, Attack, PhaseChange, Staggered, Dead }
+    private enum State { Idle, Chase, Attack, PhaseChange, Staggered, KnockedBack, GettingUp, Dead }
 
     [Header("Referencias")]
     [SerializeField] private string bossName = "Gran Mutante";
@@ -142,7 +160,21 @@ public class BossAI : MonoBehaviour
     [SerializeField] private float phaseChangeDuration = 1.5f;
 
     [Header("Parry (aturdimiento)")]
-    [SerializeField] private float staggerDuration = 2.5f;
+    [SerializeField] private float staggerDuration = 2.5f; // solo se usa si Stagger Clip Frames vale 0
+    [Header("Aturdido (clip de la caída)")]
+    [Tooltip("Frames totales del clip de la caída y el levantarse (0 = usar Stagger Duration).")]
+    [SerializeField] private int staggerClipFrames = 298;
+    [SerializeField] private float staggerClipFps = 60f;
+    [Tooltip("Frame en que ya cayó por completo: desde aquí se puede hacer el ataque especial.")]
+    [SerializeField] private int riposteStartFrame = 150;
+    [Tooltip("Frame en que empieza a levantarse: aquí se cierra la ventana (2 s después del anterior) y entra el clip de levantarse de rodillas.")]
+    [SerializeField] private int riposteEndFrame = 270;
+    [Tooltip("Frames del clip de levantarse de rodillas (el de cuando nadie lo ataca). 0 = no hay: pasa directo a caminar.")]
+    [SerializeField] private int kneelGetUpClipFrames = 350;
+    [SerializeField] private float kneelGetUpClipFps = 60f;
+    /// <summary>El levantarse en curso es el de rodillas (tras el parry), no el de después de salir volando.</summary>
+    public bool GetUpFromKneel { get; private set; }
+    [Header("Parry")]
     [SerializeField] private float riposteDamageMultiplier = 2f; // daño extra que recibe aturdido
     [SerializeField] private Color staggerColor = new Color(0.2f, 0.8f, 1f);
 
@@ -305,7 +337,7 @@ public class BossAI : MonoBehaviour
                 // Attack y PhaseChange los controlan sus corrutinas.
         }
 
-        ApplyGravity();
+        if (!knockbackFlying) ApplyGravity();
     }
 
     // ---------- Estados ----------
@@ -393,6 +425,47 @@ public class BossAI : MonoBehaviour
 
     // ---------- Corrutinas ----------
 
+    private bool turningAround;
+    /// <summary>Sube 1 cada vez que empieza el giro al terminar un ataque.</summary>
+    public int TurnSerial { get; private set; }
+    public string TurnAnimState { get; private set; }
+
+    /// <summary>Lo llama RatKingAnimator: gira al boss lo que giró el clip (solo durante el giro).</summary>
+    public void ApplyAnimationRotation(Quaternion worldDelta)
+    {
+        if (!turningAround) return;
+        transform.rotation = worldDelta * transform.rotation;
+    }
+
+    /// <summary>Lo llama RatKingAnimator: mueve al boss lo que se desplazó el clip (solo en ataques con Use Animation Motion).</summary>
+    public void ApplyAnimationMotion(Vector3 worldDelta)
+    {
+        if (state != State.Attack || currentAttack == null || !currentAttack.useAnimationMotion) return;
+        worldDelta.y = 0f;
+        // Solo el avance hacia adelante: el clip puede traer un poco de desvío lateral y así no se va en diagonal.
+        if (currentAttack.shape == AttackShape.Charge && currentAttack.straightAnimationMotion)
+        {
+            // Durante el aviso sigue hacia donde mira; al empezar el golpe queda fija la dirección de la embestida.
+            Vector3 dir = hitboxActive ? chargeDir : FlatForward();
+            worldDelta = dir * Vector3.Dot(worldDelta, dir);
+        }
+        if (worldDelta.sqrMagnitude > 0f) controller.Move(worldDelta);
+    }
+
+    // Polvo extra en frames concretos del clip (por ejemplo, cuando saca la espada del suelo).
+    private IEnumerator ExtraDustRoutine(BossAttack attack)
+    {
+        float start = Time.time;
+        float fps = Mathf.Max(1f, attack.clipFps);
+        foreach (int frame in attack.extraDustFrames)
+        {
+            float at = start + frame / fps;
+            while (Time.time < at) yield return null;
+            ShakeCamera();
+            SpawnImpactDust(attack);
+        }
+    }
+
     private IEnumerator AttackRoutine(BossAttack attack)
     {
         state = State.Attack;
@@ -415,8 +488,12 @@ public class BossAI : MonoBehaviour
         if (weaponAnimationEnabled)
             GetPoses(attack, out poseStart, out poseEnd);
 
+        if (attack.extraDustFrames != null && attack.extraDustFrames.Length > 0)
+            StartCoroutine(ExtraDustRoutine(attack));
+
         // El pisotón salta durante el aviso y cae justo cuando empieza el golpe.
-        if (attack.shape == AttackShape.Ring)
+        // (Si el pisotón trae su propia animación, el salto lo hace el clip, no el código.)
+        if (attack.shape == AttackShape.Ring && string.IsNullOrEmpty(attack.animationState))
             verticalVelocity = -gravity * windup * 0.5f;
 
         // 1) Aviso: se pone amarillo y sigue al jugador, pero deja de girar al final
@@ -454,21 +531,45 @@ public class BossAI : MonoBehaviour
             chargeDir = FlatForward();
             UpdateChargeMarker(attack, true);
 
-            lungeSpeed = attack.lungeDistance / active;
-            lungeTime = LungeDistance(attack) / Mathf.Max(lungeSpeed, 0.01f);
+            // Con "Use Animation Motion" el avance lo da el clip: aquí no se calcula velocidad ni tiempo extra.
+            if (!attack.useAnimationMotion)
+            {
+                lungeSpeed = attack.lungeDistance / active;
+                lungeTime = LungeDistance(attack) / Mathf.Max(lungeSpeed, 0.01f);
+            }
 
             // La cámara fijada se queda fijada si esquivas; solo se suelta si la embestida te derriba.
             if (chargePassesThroughPlayer) SetPlayerCollision(false);
         }
 
         t = 0f;
+        float dustTrailTimer = 0f;
         while (t < lungeTime)
         {
             t += Time.deltaTime;
             PoseStrike(t / active);
 
+            // Rastro de polvo en curva siguiendo la punta de la espada (Barrido).
+            if (attack.dustTrail && dustEnabled)
+            {
+                dustTrailTimer -= Time.deltaTime;
+                if (dustTrailTimer <= 0f)
+                {
+                    dustTrailTimer = 0.04f;
+                    Vector3 trailPoint;
+                    if (weaponTip != null) trailPoint = weaponTip.position;
+                    else
+                    {
+                        float halfArc = attack.arcAngle * 0.5f;
+                        float ang = Mathf.Lerp(-halfArc, halfArc, Mathf.Clamp01(t / active));
+                        trailPoint = transform.position + Quaternion.AngleAxis(ang, Vector3.up) * FlatForward() * attack.reach;
+                    }
+                    SpawnDustAt(trailPoint, 0.8f, 0.9f, 5, true);
+                }
+            }
+
             if (attack.shape == AttackShape.Charge)
-                controller.Move(chargeDir * lungeSpeed * Time.deltaTime);
+            { if (!attack.useAnimationMotion) controller.Move(chargeDir * lungeSpeed * Time.deltaTime); }
             else if (attack.shape == AttackShape.TipSphere && attack.stepDistance > 0f)
                 controller.Move(FlatForward() * (attack.stepDistance / active) * Time.deltaTime);
 
@@ -494,7 +595,7 @@ public class BossAI : MonoBehaviour
         if (attack.shape != AttackShape.Ring)
         {
             ShakeCamera();
-            SpawnImpactDust(attack);
+            if (!attack.dustTrail) SpawnImpactDust(attack);
         }
 
         if (!playerHitThisAttack && debugLog) LogMiss(attack);
@@ -511,20 +612,98 @@ public class BossAI : MonoBehaviour
         }
         ResetPose();
 
+        // 4) Giro al terminar (el clip gira el cuerpo; el objeto gira con él).
+        if (!string.IsNullOrEmpty(attack.turnAroundState))
+        {
+            TurnAnimState = attack.turnAroundState;
+            TurnSerial++;
+            turningAround = true;
+            yield return new WaitForSeconds(Mathf.Max(0.1f, attack.turnClipFrames / Mathf.Max(1f, attack.turnClipFps)));
+            turningAround = false;
+
+            // Ajuste final para quedar mirándote exactamente.
+            float fix = 0f;
+            while (fix < 0.4f)
+            {
+                fix += Time.deltaTime;
+                Face(FlatDirectionToPlayer().normalized, turnSpeed * 2f);
+                yield return null;
+            }
+        }
+
         nextAttackTime = Time.time + restTime;
         currentAttack = null;
         state = State.Chase;
     }
 
+    /// <summary>Está haciendo el grito al llegar a la mitad de vida.</summary>
+    public bool IsPhaseChanging => state == State.PhaseChange;
+    /// <summary>Sube 1 cada vez que empieza el grito.</summary>
+    public int PhaseSerial { get; private set; }
+
+    [Header("Animación de fase 2 (clip completo)")]
+    [Tooltip("Frames del clip completo de fase 2. 0 = no hay animación: dura Phase Change Duration.")]
+    [SerializeField] private int phase2ClipFrames = 554;
+    [SerializeField] private float phase2ClipFps = 60f;
+    [Tooltip("Frames en que la espada pega o sale del suelo (polvo en la punta de la espada): zarpazo que la clava y cuando la saca.")]
+    [SerializeField] private int[] phase2SwordDustFrames = new int[] { 81, 417 };
+    [Tooltip("Frames en que pisa fuerte (polvo alrededor de sus pies y temblor).")]
+    [SerializeField] private int[] phase2StompFrames = new int[] { 193 };
+    [Tooltip("Frame en que empieza el grito: ahí empieza el temblor de cámara.")]
+    [SerializeField] private int phase2ShakeStartFrame = 193;
+    [Tooltip("Frame en que termina el grito (termina el temblor).")]
+    [SerializeField] private int phase2ShakeEndFrame = 290;
+    [SerializeField] private float phase2ShakeMagnitude = 0.2f;
+
+    // Polvo, pisotón y temblor en los frames del clip de fase 2.
+    private IEnumerator PhaseEventsRoutine()
+    {
+        float fps = Mathf.Max(1f, phase2ClipFps);
+        float start = Time.time;
+
+        // Se juntan todos los eventos y se disparan en orden de tiempo.
+        var events = new System.Collections.Generic.List<(int frame, int kind)>();
+        if (phase2SwordDustFrames != null) foreach (int f in phase2SwordDustFrames) events.Add((f, 0));
+        if (phase2StompFrames != null) foreach (int f in phase2StompFrames) events.Add((f, 1));
+        if (phase2ShakeStartFrame > 0 && phase2ShakeEndFrame > phase2ShakeStartFrame) events.Add((phase2ShakeStartFrame, 2));
+        events.Sort((x, y) => x.frame.CompareTo(y.frame));
+
+        foreach (var e in events)
+        {
+            float at = start + e.frame / fps;
+            while (Time.time < at) yield return null;
+
+            if (e.kind == 0)
+            {
+                Vector3 p = weaponTip != null ? weaponTip.position : transform.position + FlatForward() * 3f;
+                SpawnDustAt(p, 2f, 1.4f, 25, true);
+                ShakeCamera();
+            }
+            else if (e.kind == 1)
+            {
+                SpawnDustAt(transform.position, 3.5f, 1.4f, 30, true);
+                ShakeCamera();
+            }
+            else if (cameraShaker != null)
+            {
+                cameraShaker.Shake((phase2ShakeEndFrame - phase2ShakeStartFrame) / fps, phase2ShakeMagnitude);
+            }
+        }
+    }
+
     private IEnumerator PhaseChangeRoutine()
     {
         state = State.PhaseChange;
-        phase = 2;
-        SetColor(phase2Color);
+        if (!testRoarOnEveryHit) phase = 2; // en la prueba no se cambia de fase
+        SetColor(testRoarOnEveryHit ? BaseColor : phase2Color);
+        PhaseSerial++;
+
+        float roarTime = phase2ClipFrames > 0 ? phase2ClipFrames / Mathf.Max(1f, phase2ClipFps) : phaseChangeDuration;
+        if (phase2ClipFrames > 0) StartCoroutine(PhaseEventsRoutine());
 
         // Invulnerable mientras ruge, para que no lo maten en plena transición.
         health.Invulnerable = true;
-        yield return new WaitForSeconds(phaseChangeDuration);
+        yield return new WaitForSeconds(roarTime);
         health.Invulnerable = false;
 
         nextAttackTime = Time.time + restTime;
@@ -551,7 +730,6 @@ public class BossAI : MonoBehaviour
     private void DoHitCheck(BossAttack attack, float damage)
     {
         if (playerHitThisAttack || playerHealth == null) return;
-        if (testNoDamage) return;
         if (!IsPlayerInside(attack)) return;
 
         playerHitThisAttack = true;
@@ -561,6 +739,9 @@ public class BossAI : MonoBehaviour
         HitOutcome outcome = HitOutcome.Hit;
         if (playerShield != null)
             outcome = playerShield.ResolveHit(damage, transform, out finalDamage);
+
+        // Modo prueba: el golpe no quita vida ni derriba, pero el escudo, el bloqueo y el parry sí funcionan.
+        if (testNoDamage) finalDamage = 0f;
 
         bool damageApplied = false;
         if (finalDamage > 0f)
@@ -959,6 +1140,157 @@ public class BossAI : MonoBehaviour
 
     // ---------- Aturdimiento, daño recibido, muerte ----------
 
+    private float staggerEndTime;
+    private float staggerStartTime;
+    private float riposteOpenAt;
+    private float riposteCloseAt;
+    private bool specialLock; // el ataque especial en curso mantiene la ventana abierta
+
+    /// <summary>Está en el suelo y el jugador puede hacerle el ataque especial (entre los frames de caída y de levantarse).</summary>
+    public bool IsRiposteWindow => IsStaggered && ((Time.time >= riposteOpenAt && Time.time < riposteCloseAt) || specialLock);
+    /// <summary>Segundos desde que lo aturdió el parry.</summary>
+    public float StaggerElapsed => IsStaggered ? Time.time - staggerStartTime : 0f;
+
+    /// <summary>El boss está aturdido por un parry (es el momento del contraataque).</summary>
+    public bool IsDead => state == State.Dead;
+    public bool IsStaggered => state == State.Staggered;
+
+    /// <summary>Segundos que le quedan de aturdimiento (0 si no está aturdido).</summary>
+    public float StaggerTimeLeft => IsStaggered ? Mathf.Max(0f, staggerEndTime - Time.time) : 0f;
+
+    // ---------- Salir volando (golpe del ataque especial) ----------
+
+    [Header("Salir volando (ataque especial)")]
+    [Tooltip("Frames totales del clip de salir volando (recortado). 120 a 60 fps = 2 s.")]
+    [SerializeField] private int knockbackClipFrames = 120;
+    [SerializeField] private float knockbackClipFps = 60f;
+    [Tooltip("Frame del clip en que sale disparado.")]
+    [SerializeField] private int knockbackTakeoffFrame = 10;
+    [Tooltip("Frame del clip en que cae al piso.")]
+    [SerializeField] private int knockbackLandFrame = 24;
+    [Tooltip("Metros que sale volando hacia atrás (entre el frame de salida y el de caída).")]
+    [SerializeField] private float knockbackDistance = 8f;
+    [Tooltip("Metros EXTRA que se eleva en el vuelo, además de la altura que ya trae la animación. Sube para que vuele más alto.")]
+    [SerializeField] private float knockbackExtraHeight = 2f;
+    private bool knockbackFlying;
+
+    /// <summary>Está saliendo volando por el golpe del ataque especial y quedando en el suelo.</summary>
+    public bool IsKnockedBack => state == State.KnockedBack || (state == State.Dead && DiedAfterKnockback);
+    /// <summary>Murió por el golpe del ataque especial: sale volando y se queda tirado, sin levantarse.</summary>
+    public bool DiedAfterKnockback { get; private set; }
+    [Tooltip("Frames del clip de levantarse (recortado). 0 = no hay animación de levantarse: pasa directo a caminar.")]
+    [SerializeField] private int getUpClipFrames = 120;
+    [SerializeField] private float getUpClipFps = 60f;
+
+    /// <summary>Se está levantando después de estar tirado (se le puede hacer daño normal).</summary>
+    public bool IsGettingUp => state == State.GettingUp;
+    public int GetUpSerial { get; private set; }
+
+    /// <summary>Sube 1 cada vez que sale volando.</summary>
+    public int KnockbackSerial { get; private set; }
+
+    /// <summary>El golpe del ataque especial lo manda volando, lejos de ese punto.</summary>
+    public void Knockback(Vector3 fromPosition)
+    {
+        if (state == State.Dead) return;
+
+        StopAllCoroutines();
+        flashRoutine = null;
+        ResetPose();
+        HideChargeMarker(false);
+        health.DamageTakenMultiplier = 1f;
+        specialLock = false;
+
+        Vector3 away = transform.position - fromPosition;
+        away.y = 0f;
+        away = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+        StartCoroutine(KnockbackRoutine(away));
+    }
+
+    /// <summary>El golpe del ataque especial lo mató: sale volando igual, pero se queda tirado (no se levanta).</summary>
+    public void DeathKnockback(Vector3 fromPosition)
+    {
+        if (state != State.Dead || DiedAfterKnockback) return;
+        DiedAfterKnockback = true;
+
+        Vector3 away = transform.position - fromPosition;
+        away.y = 0f;
+        away = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+        StartCoroutine(KnockbackRoutine(away, true));
+    }
+
+    private IEnumerator KnockbackRoutine(Vector3 away, bool lethal = false)
+    {
+        if (!lethal)
+        {
+            state = State.KnockedBack;
+            telegraphing = false;
+            hitboxActive = false;
+            currentAttack = null;
+            SetColor(staggerColor);
+        }
+        KnockbackSerial++;
+
+        float fps = Mathf.Max(1f, knockbackClipFps);
+        float total = Mathf.Max(0.2f, knockbackClipFrames / fps);
+        float takeoff = knockbackTakeoffFrame / fps;
+        float land = Mathf.Max(takeoff + 0.02f, knockbackLandFrame / fps);
+
+        float t = 0f;
+        while (t < total)
+        {
+            float dt = Time.deltaTime;
+            float from = Mathf.Max(t, takeoff);
+            t += dt;
+            float to = Mathf.Min(t, land);
+
+            // Solo se desplaza entre el frame en que sale disparado y el que cae. El resto del clip lo ve tirado en el suelo.
+            if (to > from)
+            {
+                float s0 = (from - takeoff) / (land - takeoff);
+                float s1 = (to - takeoff) / (land - takeoff);
+
+                // Arco extra de altura (se suma a la altura que ya trae la animación). Sin gravedad mientras vuela.
+                knockbackFlying = true;
+                float dy = knockbackExtraHeight * 4f * (s1 * (1f - s1) - s0 * (1f - s0));
+                controller.Move(away * (knockbackDistance * (s1 - s0)) + Vector3.up * dy);
+            }
+            else if (knockbackFlying)
+            {
+                knockbackFlying = false;
+                verticalVelocity = 0f;
+            }
+
+            yield return null;
+        }
+        knockbackFlying = false;
+        verticalVelocity = 0f;
+
+        // Murió por el golpe: se queda tirado para siempre.
+        if (lethal) yield break;
+
+        // Tirado en el suelo terminó: se levanta (con la animación de levantarse, si hay frames puestos).
+        if (getUpClipFrames > 0)
+        {
+            GetUpFromKneel = false;
+            state = State.GettingUp;
+            GetUpSerial++;
+            yield return new WaitForSeconds(getUpClipFrames / Mathf.Max(1f, getUpClipFps));
+        }
+
+        nextAttackTime = Time.time + restTime;
+        state = State.Chase;
+        SetColor(BaseColor);
+    }
+
+    /// <summary>Alarga el aturdimiento hasta ese momento (Time.time). Nunca lo acorta.</summary>
+    public void ExtendStagger(float untilTime)
+    {
+        if (!IsStaggered) return;
+        specialLock = true;
+        if (untilTime > staggerEndTime) staggerEndTime = untilTime;
+    }
+
     // Un parry interrumpe el ataque: el boss queda aturdido y recibe más daño.
     private void Stagger()
     {
@@ -979,18 +1311,65 @@ public class BossAI : MonoBehaviour
         currentAttack = null;
 
         SetColor(staggerColor);
-        health.DamageTakenMultiplier = riposteDamageMultiplier;
 
-        yield return new WaitForSeconds(staggerDuration);
+        // El aturdimiento dura lo que el clip de la caída (si pusiste sus frames); la ventana del contraataque va dentro.
+        float fps = Mathf.Max(1f, staggerClipFps);
+        // El aturdimiento llega hasta el frame en que empieza a levantarse (se corta ahí y entra el clip de levantarse de rodillas).
+        float total = staggerClipFrames > 0 ? Mathf.Min(riposteEndFrame, staggerClipFrames) / fps : staggerDuration;
+        staggerStartTime = Time.time;
+        staggerEndTime = staggerStartTime + total;
+        riposteOpenAt = staggerStartTime + (staggerClipFrames > 0 ? riposteStartFrame / fps : 0f);
+        riposteCloseAt = staggerStartTime + (staggerClipFrames > 0 ? riposteEndFrame / fps : total);
+        specialLock = false;
 
         health.DamageTakenMultiplier = 1f;
+        while (Time.time < staggerEndTime) // el contraataque puede alargar el aturdimiento
+        {
+            // Recibe daño extra solo mientras está en el suelo (ventana del contraataque).
+            health.DamageTakenMultiplier = IsRiposteWindow ? riposteDamageMultiplier : 1f;
+            yield return null;
+        }
+
+        specialLock = false;
+        health.DamageTakenMultiplier = 1f;
+
+        // Nadie lo atacó con el especial: se levanta de rodillas (puedes pegarle normal mientras tanto).
+        if (kneelGetUpClipFrames > 0)
+        {
+            GetUpFromKneel = true;
+            state = State.GettingUp;
+            GetUpSerial++;
+            yield return new WaitForSeconds(kneelGetUpClipFrames / Mathf.Max(1f, kneelGetUpClipFps));
+        }
+
         nextAttackTime = Time.time + restTime;
         state = State.Chase;
         SetColor(BaseColor);
     }
 
+    [Header("Pruebas")]
+    [Tooltip("SOLO PARA PROBAR: cada golpe que recibe activa el grito de la mitad de vida. Desmárcalo para volver a lo normal.")]
+    [SerializeField] private bool testRoarOnEveryHit = false;
+
     private void OnDamaged(float amount)
     {
+        if (testRoarOnEveryHit && state != State.Dead && state != State.PhaseChange && health.Current > 0f)
+        {
+            StopAllCoroutines();
+            flashRoutine = null;
+            ResetPose();
+            HideChargeMarker(false);
+            hitboxActive = false;
+            telegraphing = false;
+            currentAttack = null;
+            knockbackFlying = false;
+            specialLock = false;
+            health.DamageTakenMultiplier = 1f;
+            SetPlayerCollision(true);
+            StartCoroutine(PhaseChangeRoutine());
+            return;
+        }
+
         if (telegraphing || state == State.Dead) return;
 
         if (flashRoutine != null) StopCoroutine(flashRoutine);

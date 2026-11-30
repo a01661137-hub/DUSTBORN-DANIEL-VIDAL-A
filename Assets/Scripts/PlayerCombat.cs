@@ -26,6 +26,12 @@ public class PlayerCombat : MonoBehaviour
     [SerializeField] private float comboEndCooldown = 0.75f;
 
 
+    [Header("Ataque pesado (gatillo derecho / F, sin escudo arriba)")]
+    [Tooltip("Tecla del ataque pesado. En el mando es el gatillo derecho (RT). Con el escudo arriba ese botón solo hace parry.")]
+    [SerializeField] private KeyCode heavyKey = KeyCode.F;
+    [Tooltip("Velocidad del ataque pesado. 1 = normal, 1.3 = más rápido (animación, daño y recuperación). Los tiempos y el daño se editan en Weapon Data > Heavy Attack.")]
+    [SerializeField] private float heavySpeedMultiplier = 1f;
+
     [Header("Visual opcional (para el cubo)")]
     [SerializeField] private Transform weaponPivot;
     [SerializeField] private float swingAngle = 70f;
@@ -41,6 +47,7 @@ public class PlayerCombat : MonoBehaviour
     private int pendingStep = -1;        // siguiente golpe que arranca al terminar el actual
     private float cooldownUntil = -10f;
     private PlayerAnimator playerAnimator;
+    private PlayerArmament armament;
     private float attackProgress;
     private float damageMultiplier = 1f;
     private float speedMultiplier = 1f;
@@ -61,11 +68,20 @@ public class PlayerCombat : MonoBehaviour
         shield = GetComponent<PlayerShield>();
         health = GetComponent<Health>();
         playerAnimator = GetComponent<PlayerAnimator>();
+        armament = GetComponent<PlayerArmament>();
     }
 
     private void Update()
     {
-        if (weapon == null || player.IsRolling || player.IsDrinking) return;
+        if (weapon == null || player.IsRolling || player.IsDrinking || player.IsJumping || player.IsClimbing || player.IsSpecialAttacking) return;
+        if (armament != null && armament.Enabled && (!armament.IsArmed || armament.IsDrawing))
+        {
+            // Con las armas guardadas, atacar las pone en las manos al instante (sin animación) y el golpe sale.
+            bool blocked = player.IsKnockedDown || player.IsStunned || (health != null && health.IsDead)
+                           || Cursor.lockState != CursorLockMode.Locked;
+            if (blocked || !(GameInput.AttackDown || (GameInput.HeavyDown(heavyKey) && !player.IsGuarding))) return;
+            armament.InstantDraw();
+        }
         if (player.IsKnockedDown || player.IsStunned) { CancelCombo(); return; }
         if (health != null && health.IsDead) return;
         if (Cursor.lockState != CursorLockMode.Locked) return;
@@ -99,7 +115,21 @@ public class PlayerCombat : MonoBehaviour
         // Pausa después de completar el combo: no se puede empezar otro.
         if (Time.time < cooldownUntil) return;
 
+        // Ataque pesado: gatillo derecho (RT) o F, solo SIN el escudo arriba (con el escudo arriba ese botón es el parry).
+        if (GameInput.HeavyDown(heavyKey) && !player.IsGuarding)
+        {
+            StartHeavy();
+            return;
+        }
+
         if (click) StartCombo(0);
+    }
+
+    private void StartHeavy()
+    {
+        int steps = Mathf.Max(1, comboDamageMultipliers.Length);
+        // Se registra como el último golpe del combo para que no encadene con nada.
+        if (!TryAttack(weapon.heavyAttack, true, steps - 1)) comboStep = -1;
     }
 
     // Frames cortados convertidos a fracción del golpe (0..1) usando la duración real del clip.
@@ -152,6 +182,11 @@ public class PlayerCombat : MonoBehaviour
         CurrentComboStep = step;
         damageMultiplier = comboDamageMultipliers.Length > step ? comboDamageMultipliers[step] : 1f;
         speedMultiplier = comboSpeedMultipliers.Length > step ? Mathf.Max(0.1f, comboSpeedMultipliers[step]) : 1f;
+        if (heavy)
+        {
+            damageMultiplier = 1f; // el daño del pesado sale tal cual de Weapon Data > Heavy Attack
+            speedMultiplier = Mathf.Max(0.1f, heavySpeedMultiplier);
+        }
         attackProgress = 0f;
 
         CurrentAttackIsHeavy = heavy;
@@ -183,7 +218,8 @@ public class PlayerCombat : MonoBehaviour
             if (chainQueued && myStep < steps - 1)
             {
                 float cut = ChainCutFraction(myStep);
-                if (cut > 0f && attackProgress >= 1f - cut) break;
+                // El corte nunca llega antes de que termine la ventana de daño: si no, el golpe se cancela sin pegar.
+                if (cut > 0f && attackProgress >= 1f - cut && t >= attack.windup + attack.active) break;
             }
 
             hitboxActive = t >= attack.windup && t < attack.windup + attack.active;
@@ -202,7 +238,7 @@ public class PlayerCombat : MonoBehaviour
         {
             // Hubo clic a tiempo: sigue el combo. Si no, se reinicia.
             if (chainQueued && myStep < steps - 1) next = myStep + 1;
-            else if (myStep >= steps - 1) cooldownUntil = Time.time + comboEndCooldown;
+            else if (myStep >= steps - 1 && !CurrentAttackIsHeavy) cooldownUntil = Time.time + comboEndCooldown;
         }
         chainQueued = false;
 

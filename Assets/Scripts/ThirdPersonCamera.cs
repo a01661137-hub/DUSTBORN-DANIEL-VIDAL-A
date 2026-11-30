@@ -40,6 +40,14 @@ public class ThirdPersonCamera : MonoBehaviour
     [Tooltip("Metros extra que se aleja la cámara cuando está fijada (para que quepa un jefe grande).")]
     [SerializeField] private float lockOnExtraDistance = 1.5f;
 
+    [Header("Escalar")]
+    [Tooltip("Altura (desde los pies) a la que apunta la cámara mientras Roach escala. Más bajo = el personaje sube en la pantalla. Prueba entre 0.6 y 1.2.")]
+    [SerializeField] private float climbPivotHeight = 0.9f;
+    [Tooltip("Metros extra que se aleja la cámara mientras escala.")]
+    [SerializeField] private float climbExtraDistance = 0.5f;
+    [Tooltip("Qué tan rápido pasa de la vista normal a la de escalar (segundos aprox).")]
+    [SerializeField] private float climbBlendTime = 0.3f;
+
     [Header("Derribo")]
     [Tooltip("Mientras Roach está derribado, la cámara no se puede mover (ni con el mouse ni siguiendo al enemigo fijado).")]
     [SerializeField] private bool freezeOnKnockdown = true;
@@ -55,6 +63,7 @@ public class ThirdPersonCamera : MonoBehaviour
     private Vector3 pivotVelocity;
     private LockOnTarget lockedTarget;
     private float lockDistanceBlend;
+    private float climbBlend;
 
     private float shakeTimeLeft;
     private float shakeTotal = 1f;
@@ -109,8 +118,14 @@ public class ThirdPersonCamera : MonoBehaviour
     {
         if (target == null) return;
 
+        // Al escalar el cuerpo queda más abajo que al caminar: la cámara apunta más bajo para centrarlo.
+        bool climbing = playerController != null && playerController.IsClimbing;
+        climbBlend = Mathf.MoveTowards(climbBlend, climbing ? 1f : 0f, Time.deltaTime / Mathf.Max(0.01f, climbBlendTime));
+        Vector3 offset = pivotOffset;
+        offset.y = Mathf.Lerp(pivotOffset.y, climbPivotHeight, climbBlend);
+
         pivotPosition = Vector3.SmoothDamp(
-            pivotPosition, target.position + pivotOffset, ref pivotVelocity, followSmoothTime);
+            pivotPosition, target.position + offset, ref pivotVelocity, followSmoothTime);
 
         // Derribado: la cámara se queda como está (sigue a Roach pero no gira).
         if (CameraFrozen)
@@ -128,7 +143,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
         // Con la cámara fijada se aleja un poco para que quepa un jefe grande.
         lockDistanceBlend = Mathf.MoveTowards(lockDistanceBlend, lockedTarget != null ? 1f : 0f, Time.deltaTime * 2f);
-        float currentDistance = distance + lockOnExtraDistance * lockDistanceBlend;
+        float currentDistance = distance + lockOnExtraDistance * lockDistanceBlend + climbExtraDistance * climbBlend;
 
         float finalDistance = currentDistance;
         if (Physics.SphereCast(pivotPosition, collisionRadius, direction, out RaycastHit hit,

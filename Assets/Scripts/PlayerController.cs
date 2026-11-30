@@ -21,7 +21,8 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private bool runWhileLockedOn = false;
 
     [Header("Teclado")]
-    [SerializeField] private KeyCode rollKey = KeyCode.Space;
+    [SerializeField] private KeyCode rollKeyboard = KeyCode.V;
+    [SerializeField] private KeyCode jumpKey = KeyCode.Space;
     [SerializeField] private KeyCode runKey = KeyCode.LeftShift;
 
     // Un roll se define con dos números: cuántos metros recorre y cuánto dura (la animación se ajusta a esa duración).
@@ -33,6 +34,17 @@ public class PlayerController : MonoBehaviour
         [Tooltip("Segundos que dura. Menos = roll y animación más rápidos.")]
         public float duration = 0.5f;
     }
+
+    [Header("Salto (Espacio / A)")]
+    [Tooltip("Altura del salto parado o caminando, en metros. El tiempo en el aire sale de esta altura y de la gravedad, y la animación se ajusta a ese tiempo.")]
+    [SerializeField] private float jumpHeight = 1.2f;
+    [Tooltip("Altura del salto corriendo, en metros.")]
+    [SerializeField] private float jumpRunHeight = 1.2f;
+    [SerializeField] private float jumpStaminaCost = 10f;
+    [Tooltip("Mantiene este porcentaje de tu velocidad al saltar corriendo (1 = igual, 0.5 = la mitad).")]
+    [SerializeField, Range(0f, 1f)] private float jumpRunMomentum = 1f;
+    [Tooltip("Velocidad en el aire del salto corriendo, como múltiplo de tu velocidad de correr. 1 = igual, 1.6 = llega 60% más lejos, 2 = el doble.")]
+    [SerializeField, Min(0.1f)] private float jumpRunAirSpeed = 1.6f;
 
     [Header("Roll corriendo")]
     [SerializeField] private RollSettings rollRun = new RollSettings { distance = 7f, duration = 0.5f };
@@ -185,6 +197,11 @@ public class PlayerController : MonoBehaviour
         set => actionLocked = value;
     }
 
+    /// <summary>Roach está haciendo el ataque especial (contraataque tras un parry). PlayerRiposte lo mueve; aquí no hay caminar ni gravedad, y no recibe daño.</summary>
+    public bool IsSpecialAttacking { get; set; }
+    /// <summary>Duración (s) del ataque especial en curso. La lee PlayerAnimator para ajustar la animación.</summary>
+    public float SpecialDuration { get; set; } = 3f;
+
     // Aturdido un momento (por ejemplo al bloquear un golpe con el escudo): sin moverte, atacar ni guardar.
     private float stunUntil;
     public bool IsStunned => Time.time < stunUntil;
@@ -198,6 +215,9 @@ public class PlayerController : MonoBehaviour
     {
         if (IsKnockedDown || (health != null && health.IsDead)) return;
         knockdownKind = kind;
+
+        IsJumping = false;
+        IsClimbing = false; // un derribo te suelta de la pared
 
         // Cancela cualquier roll o recuperación en curso.
         rollTimer = 0f;
@@ -217,6 +237,39 @@ public class PlayerController : MonoBehaviour
         regenTimer = staminaRegenDelay;
     }
 
+    // Escalar: lo controla PlayerClimb. Mientras escalas, este script no mueve al personaje.
+    public bool IsClimbing { get; private set; }
+    public float ClimbInput { get; set; } // 0 = quieto en la pared, 1 = subiendo a toda velocidad
+
+    /// <summary>La animación de escalar solo empieza cuando esto es true (PlayerClimb lo activa ya subido al piso).</summary>
+    public bool ClimbPoseReady { get; set; }
+
+    public void BeginClimb()
+    {
+        IsClimbing = true;
+        ClimbPoseReady = false;
+        IsJumping = false;
+        verticalVelocity = Vector3.zero;
+        currentVelocity = Vector3.zero;
+    }
+
+    public void EndClimb()
+    {
+        IsClimbing = false;
+        ClimbPoseReady = false;
+        verticalVelocity = Vector3.zero;
+        currentVelocity = Vector3.zero;
+    }
+
+    // Salto: lo lee PlayerAnimator.
+    public bool IsJumping { get; private set; }
+    public int JumpSerial { get; private set; }
+    public bool JumpIsRun { get; private set; }
+    /// <summary>Tiempo que dura el salto en el aire (segundos), calculado con la altura y la gravedad.</summary>
+    public float JumpAirTime => 2f * Mathf.Sqrt(2f * currentJumpHeight * Mathf.Abs(gravity)) / Mathf.Abs(gravity);
+    private float currentJumpHeight = 1.2f;
+    private float jumpStartTime;
+
     // Lo usa PlayerHealing mientras bebe: más lento, sin correr, sin esquivar ni atacar.
     public bool IsDrinking { get; set; }
 
@@ -234,10 +287,13 @@ public class PlayerController : MonoBehaviour
         return true;
     }
 
+    private PlayerArmament armament;
+
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
         health = GetComponent<Health>();
+        armament = GetComponent<PlayerArmament>();
         Stamina = maxStamina;
 
         // Promedio de la curva: sirve para que la distancia del roll sea exactamente la que pones.
@@ -258,11 +314,19 @@ public class PlayerController : MonoBehaviour
 
         // Invulnerable en los i-frames del roll y mientras estás derribado (y levantándote, si así lo eliges).
         bool downInvulnerable = IsKnockedDown && (!IsGettingUp || getUpInvulnerable);
-        if (health != null) health.Invulnerable = IsInvulnerable || downInvulnerable;
+        if (health != null) health.Invulnerable = IsInvulnerable || downInvulnerable || IsSpecialAttacking;
         bool dead = health != null && health.IsDead;
 
         if (!IsRolling && recoveryTimer > 0f) recoveryTimer -= Time.deltaTime;
         if (exitAccelTimer > 0f) exitAccelTimer -= Time.deltaTime;
+
+        if ((IsClimbing || IsSpecialAttacking) && !dead)
+        {
+            // PlayerClimb / PlayerRiposte mueven al personaje: aquí no hay caminar, gravedad ni roll.
+            if (IsSpecialAttacking) { verticalVelocity = Vector3.zero; currentVelocity = Vector3.zero; }
+            HandleStaminaRegen();
+            return;
+        }
 
         if (IsKnockedDown)
         {
@@ -276,6 +340,7 @@ public class PlayerController : MonoBehaviour
         else if (!ActionLocked && !dead)
         {
             TryStartRoll(input);
+            TryStartJump();
             HandleMovement(input);
         }
         else
@@ -338,7 +403,10 @@ public class PlayerController : MonoBehaviour
             // Después de un roll corriendo se puede seguir corriendo sin frenar (la recuperación solo frena al roll de caminar).
             bool wantsRun = (Input.GetKey(runKey) || GameInput.RunHeld) && Stamina > 0f && !IsDrinking && !IsGuarding && (!recovering || rollWasRun)
                             && (!locked || runWhileLockedOn);
-            float speed = (wantsRun ? runSpeed : walkSpeed) * SpeedMultiplier;
+            // En un salto corriendo se mantiene la velocidad de correr (aunque sueltes Shift) y se multiplica por Jump Run Air Speed.
+            bool airRun = IsJumping && JumpIsRun;
+            float speed = ((wantsRun || airRun) ? runSpeed : walkSpeed) * SpeedMultiplier;
+            if (airRun) speed *= jumpRunAirSpeed;
 
             // Al levantarte del roll avanzas más lento y la velocidad vuelve poco a poco a la normal.
             if (recovering && !rollWasRun)
@@ -393,9 +461,29 @@ public class PlayerController : MonoBehaviour
         transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, rotationSpeed * Time.deltaTime);
     }
 
+    private void TryStartJump()
+    {
+        if (IsRolling || IsJumping || IsDrinking || IsGuarding) return;
+        if (armament != null && armament.IsDrawing) return;
+        if (!GameInput.JumpDown(jumpKey)) return;
+        if (!controller.isGrounded) return;
+        if (!TryConsumeStamina(jumpStaminaCost)) return;
+
+        JumpIsRun = currentVelocity.magnitude >= rollRunThreshold;
+        if (JumpIsRun) currentVelocity *= jumpRunMomentum;
+
+        currentJumpHeight = JumpIsRun ? jumpRunHeight : jumpHeight;
+        verticalVelocity.y = Mathf.Sqrt(2f * currentJumpHeight * Mathf.Abs(gravity));
+        IsJumping = true;
+        jumpStartTime = Time.time;
+        JumpSerial++;
+    }
+
     private void TryStartRoll(Vector3 input)
     {
-        if (!GameInput.RollDown(rollKey)) return;
+        if (IsJumping) return; // no se esquiva en el aire
+        if (armament != null && armament.IsDrawing) return; // no se esquiva mientras sacas las armas
+        if (!GameInput.RollDown(rollKeyboard)) return;
         if (IsDrinking) return;
         if (recoveryTimer > 0f) return; // no se puede encadenar otro roll mientras te levantas
         if (Stamina < rollStaminaCost) return;
@@ -490,6 +578,9 @@ public class PlayerController : MonoBehaviour
 
     private void ApplyGravity()
     {
+        // El salto termina al tocar el suelo (después de un momento, para no cortarlo al despegar).
+        if (IsJumping && Time.time > jumpStartTime + 0.15f && controller.isGrounded) IsJumping = false;
+
         if (controller.isGrounded && verticalVelocity.y < 0f)
             verticalVelocity.y = -2f;
 

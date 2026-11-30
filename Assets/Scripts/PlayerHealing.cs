@@ -51,7 +51,7 @@ public class PlayerHealing : MonoBehaviour
         if (health.IsDead) return false;
         if (Charges <= 0) return false;
         if (health.Current >= health.Max) return false; // no gastes un frasco con la vida llena
-        if (player.IsRolling || player.ActionLocked || player.IsGuarding) return false; // no mientras esquivas, atacas o guardas
+        if (player.IsRolling || player.ActionLocked || player.IsGuarding || player.IsClimbing) return false; // no mientras esquivas, atacas o guardas
 
         return true;
     }

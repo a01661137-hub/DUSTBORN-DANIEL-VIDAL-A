@@ -52,11 +52,12 @@ public class BladePoseByState : MonoBehaviour
     [Header("Transición")]
     [Tooltip("Qué tan rápido gira la espada de una pose a otra (grados por segundo).")]
     [SerializeField] private float blendSpeed = 720f;
+    [Tooltip("Qué tan rápido se mueve la espada de una posición a otra (unidades por segundo). Más bajo = transición más suave y lenta.")]
+    [SerializeField] private float positionBlendSpeed = 1.5f;
 
     private Vector3 restPosition;
     private Vector3 currentPos;
     private bool posDriving;
-    private const float PositionBlendSpeed = 6f; // metros por segundo (en unidades locales)
     private Quaternion restRotation = Quaternion.identity;
     private Quaternion current;
     private bool ready;
@@ -94,6 +95,14 @@ public class BladePoseByState : MonoBehaviour
     {
         if (!ready || weaponPivot == null) return;
 
+        // Aturdido (de rodillas tras el parry): la espada la mueve la animación, no esta pose.
+        if (boss != null && (boss.IsStaggered || boss.IsKnockedBack || boss.IsGettingUp || boss.IsDead || boss.IsPhaseChanging))
+        {
+            driving = false;
+            posDriving = false;
+            return;
+        }
+
         StatePose pose = ChoosePose();
 
         Quaternion target;
@@ -111,12 +120,12 @@ public class BladePoseByState : MonoBehaviour
         if (pose.enabled && pose.overridePosition)
         {
             if (!posDriving) { currentPos = weaponPivot.localPosition; posDriving = true; }
-            currentPos = Vector3.MoveTowards(currentPos, pose.localPosition, PositionBlendSpeed * Time.deltaTime);
+            currentPos = Vector3.MoveTowards(currentPos, pose.localPosition, positionBlendSpeed * Time.deltaTime);
             weaponPivot.localPosition = currentPos;
         }
         else if (posDriving)
         {
-            currentPos = Vector3.MoveTowards(currentPos, restPosition, PositionBlendSpeed * Time.deltaTime);
+            currentPos = Vector3.MoveTowards(currentPos, restPosition, positionBlendSpeed * Time.deltaTime);
             weaponPivot.localPosition = currentPos;
             if ((currentPos - restPosition).sqrMagnitude < 0.000001f) posDriving = false;
         }
