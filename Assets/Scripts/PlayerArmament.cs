@@ -184,6 +184,27 @@ public class PlayerArmament : MonoBehaviour
         SetShield(true);
     }
 
+    /// <summary>La espada está en la mano.</summary>
+    public bool SwordInHand => swordInHand;
+
+    /// <summary>Guarda solo la espada en la espalda al instante (lo usa PlayerHealing). El escudo no se toca.</summary>
+    public void SheathSwordOnly()
+    {
+        if (!swordInHand) return;
+        drawEndTime = 0f;      // cancela cualquier sacado/guardado en curso
+        sheathing = false;
+        SetSword(false);
+    }
+
+    /// <summary>Pone solo la espada en la mano al instante (lo usa PlayerHealing al terminar).</summary>
+    public void DrawSwordOnly()
+    {
+        if (swordInHand) return;
+        drawEndTime = 0f;
+        sheathing = false;
+        SetSword(true);
+    }
+
     private void StartDraw(bool reverse)
     {
         sheathing = reverse;

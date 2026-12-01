@@ -42,10 +42,29 @@ public class PlayerClimb : MonoBehaviour
     [SerializeField] private float topCheckHeight = 1.7f;
     [SerializeField] private float attachTime = 0.2f;
 
-    [Header("Llegar arriba")]
+    [Header("Llegar arriba (sin animación Mantle)")]
     [SerializeField] private float mantleTime = 0.6f;
     [Tooltip("Cuánto avanza hacia adentro de la parte de arriba al subir (metros).")]
     [SerializeField] private float mantleForward = 0.7f;
+
+    [Header("Llegar arriba (con animación Mantle)")]
+    [Tooltip("Velocidad de la animación y del movimiento. 1 = normal, 1.25 = 25% más rápido.")]
+    [SerializeField] private float mantleSpeed = 1f;
+    [SerializeField] private float mantleClipFps = 60f;
+    [Tooltip("Frame (del clip recortado) en que Roach ya llegó a la altura de arriba. Hasta aquí solo sube.")]
+    [SerializeField] private int mantleUpEndFrame = 90;
+    [Tooltip("Frame en que empieza a avanzar hacia adentro de la superficie.")]
+    [SerializeField] private int mantleForwardStartFrame = 75;
+    [Tooltip("Frame en que queda de pie arriba. Ahí termina el movimiento y vuelves a tener control.")]
+    [SerializeField] private int mantleEndFrame = 140;
+    [Tooltip("Altura final sobre la superficie de arriba (metros). 0 = pies sobre la superficie. Si al terminar se ve flotando, pon un valor negativo (-0.05, -0.1...). Si se hunde, positivo.")]
+    [SerializeField] private float mantleLandOffset = 0f;
+    [Tooltip("Marcado: al terminar de subir, Roach se pega al piso al instante (no se queda flotando hasta que le actúa la gravedad).")]
+    [SerializeField] private bool snapToGroundAtEnd = true;
+    [Tooltip("Marcado: al empezar la animación de subir, el cuerpo se queda a la misma altura que tenía escalando (sin bajar de golpe), y luego la animación toma el control poco a poco.")]
+    [SerializeField] private bool keepHeightOnMantle = true;
+    [Tooltip("Frames en que se va soltando esa altura fija. Más = tarda más en dejar que la animación mueva el cuerpo.")]
+    [SerializeField] private int keepHeightFrames = 30;
 
     [Header("Aviso en pantalla")]
     [SerializeField] private bool showPrompt = true;
@@ -64,6 +83,8 @@ public class PlayerClimb : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float swayCancelAmount = 1f;
 
     private Transform hips;
+    private float mantleHipsBaseline;
+    private bool hasMantleBaseline;
     private float swayBaseline;
     private bool swayActive;
     private float swayWeight;
@@ -353,6 +374,8 @@ public class PlayerClimb : MonoBehaviour
     private void StartMantle()
     {
         phase = Phase.Mantle;
+        player.IsMantling = player.MantleClipAvailable;
+        player.MantleAnimSpeed = Mathf.Max(0.1f, mantleSpeed);
         phaseTimer = 0f;
         startPos = transform.position;
 
@@ -363,19 +386,37 @@ public class PlayerClimb : MonoBehaviour
         if (Physics.Raycast(probe, Vector3.down, out RaycastHit top, 5f, climbMask, QueryTriggerInteraction.Ignore))
             topY = top.point.y;
 
-        targetPos = new Vector3(startPos.x + inward.x, topY + 0.05f, startPos.z + inward.z);
+        targetPos = new Vector3(startPos.x + inward.x, topY + mantleLandOffset, startPos.z + inward.z);
         rollTarget = 0f;
         player.ClimbInput = 1f;
     }
 
     private void UpdateMantle(float dt)
     {
-        phaseTimer += dt / Mathf.Max(mantleTime, 0.05f);
-        float t = Mathf.Clamp01(phaseTimer);
+        float t, up, forward;
+        if (player.IsMantling)
+        {
+            // Con la animación: los tiempos salen de los frames del clip.
+            float fps = Mathf.Max(1f, mantleClipFps);
+            float speed = Mathf.Max(0.1f, mantleSpeed);
+            phaseTimer += dt * speed;
+            float frame = phaseTimer * fps;
+            float endFrame = Mathf.Max(2f, mantleEndFrame);
+            t = Mathf.Clamp01(frame / endFrame);
 
-        // Primero sube y después avanza hacia adentro.
-        float up = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.6f));
-        float forward = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.4f) / 0.6f));
+            // Primero sube y después avanza hacia adentro.
+            up = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(frame / Mathf.Max(1f, mantleUpEndFrame)));
+            forward = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(mantleForwardStartFrame, Mathf.Max(mantleForwardStartFrame + 1, mantleEndFrame), frame));
+        }
+        else
+        {
+            phaseTimer += dt / Mathf.Max(mantleTime, 0.05f);
+            t = Mathf.Clamp01(phaseTimer);
+
+            // Primero sube y después avanza hacia adentro.
+            up = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / 0.6f));
+            forward = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((t - 0.4f) / 0.6f));
+        }
 
         Vector3 wanted = new Vector3(
             Mathf.Lerp(startPos.x, targetPos.x, forward),
@@ -386,7 +427,12 @@ public class PlayerClimb : MonoBehaviour
         rollTarget = 0f;
         player.ClimbInput = 1f;
 
-        if (t >= 1f) StopClimbing();
+        if (t >= 1f)
+        {
+            // Se pega al piso antes de soltar el control, para no quedar flotando.
+            if (snapToGroundAtEnd) controller.Move(Vector3.down * 0.6f);
+            StopClimbing();
+        }
     }
 
     private void StopClimbing()
@@ -401,6 +447,24 @@ public class PlayerClimb : MonoBehaviour
     // Las extremidades siguen moviéndose igual respecto al cuerpo.
     private void LateUpdate()
     {
+        // Al empezar la animación de subir, el clip puede traer el cuerpo más abajo que la pose de escalar.
+        // Se mide la altura de la cadera (respecto a los pies) al escalar y se mantiene al empezar, soltándola poco a poco.
+        if (hips != null && model != null)
+        {
+            float hipsRel = hips.position.y - transform.position.y;
+            if (phase == Phase.Climb)
+            {
+                mantleHipsBaseline = hipsRel;
+                hasMantleBaseline = true;
+            }
+            else if (phase == Phase.Mantle && keepHeightOnMantle && hasMantleBaseline && player.IsMantling)
+            {
+                float frame = phaseTimer * Mathf.Max(1f, mantleClipFps);
+                float w = 1f - Mathf.SmoothStep(0f, 1f, frame / Mathf.Max(1f, keepHeightFrames));
+                model.position -= Vector3.up * ((hipsRel - mantleHipsBaseline) * w);
+            }
+        }
+
         if (!cancelBodySway || hips == null || model == null) return;
 
         // Posición lateral de la cadera respecto al modelo, medida en el eje X del propio modelo (gira con el cuerpo).

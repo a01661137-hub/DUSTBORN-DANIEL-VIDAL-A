@@ -61,6 +61,39 @@ public class PlayerShield : MonoBehaviour
 
     public bool IsGuarding { get; private set; }
 
+    [Header("Racha de parries (desbloquea el ataque especial)")]
+    [Tooltip("Cuántos parries seguidos hacen falta para poder usar el ataque especial. 0 = siempre disponible.")]
+    [SerializeField, Min(0)] private int parriesToUnlockSpecial = 3;
+
+    /// <summary>Parries seguidos. Un golpe que entra completo la pone en 0; un golpe bloqueado la conserva.</summary>
+    public int ParryStreak { get; private set; }
+    public int ParriesRequired => parriesToUnlockSpecial;
+    /// <summary>Ya se puede usar el ataque especial (racha completa).</summary>
+    public bool SpecialUnlocked => parriesToUnlockSpecial <= 0 || ParryStreak >= parriesToUnlockSpecial;
+
+    /// <summary>Lo llama el enemigo después de resolver un golpe: actualiza la racha.</summary>
+    public void RegisterOutcome(HitOutcome outcome, bool damageApplied)
+    {
+        switch (outcome)
+        {
+            case HitOutcome.Parried:
+                ParryStreak++;
+                break;
+            case HitOutcome.Hit:
+            case HitOutcome.GuardBroken:
+                // Solo cuenta si el golpe de verdad entró (una esquiva con i-frames no rompe la racha).
+                if (damageApplied) ParryStreak = 0;
+                break;
+                // Blocked: se conserva.
+        }
+    }
+
+    /// <summary>Se llama al usar el ataque especial: la racha vuelve a empezar.</summary>
+    public void ConsumeSpecial()
+    {
+        ParryStreak = 0;
+    }
+
     // Sube 1 cada vez que bloqueas un golpe (el parry no cuenta). Lo lee PlayerAnimator.
     public int BlockSerial { get; private set; }
     public float BlockStunDuration => blockStunDuration;

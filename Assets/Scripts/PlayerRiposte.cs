@@ -119,6 +119,8 @@ public class PlayerRiposte : MonoBehaviour
         // Solo con el boss en el suelo (entre el frame de caída y el de levantarse), no durante la caída ni al levantarse.
         bool canRiposte = boss.IsRiposteWindow || allowWithoutParry;
         if (!canRiposte) return;
+        // Hace falta la racha de parries seguidos (por defecto 3), salvo en modo prueba.
+        if (!allowWithoutParry && shield != null && !shield.SpecialUnlocked) return;
 
         Vector3 toBoss = boss.transform.position - transform.position;
         toBoss.y = 0f;
@@ -130,7 +132,7 @@ public class PlayerRiposte : MonoBehaviour
     private IEnumerator SpecialRoutine()
     {
         SpecialSerial++;
-        if (shield != null) shield.CancelGuard();
+        if (shield != null) { shield.CancelGuard(); shield.ConsumeSpecial(); }
         if (armament != null && armament.Enabled && !armament.IsArmed) armament.InstantDraw();
 
         float total = TotalDuration;
@@ -144,12 +146,15 @@ public class PlayerRiposte : MonoBehaviour
         // El boss sigue aturdido hasta poco después del impacto.
         boss.ExtendStagger(Time.time + impact + staggerAfterImpact);
 
-        Vector3 bossPos = boss.transform.position;
+        Vector3 bossPos = AimPoint();
         Vector3 startPos = transform.position;
         Vector3 flatToPlayer = startPos - bossPos;
         flatToPlayer.y = 0f;
         float startDist = flatToPlayer.magnitude;
         Vector3 dirFromBoss = startDist > 0.01f ? flatToPlayer / startDist : -transform.forward;
+        // Dirección fija hacia el boss: el salto, la caída y la cara de Roach usan SIEMPRE esta, aunque estés pegado.
+        Vector3 dirToBoss = -dirFromBoss;
+        transform.rotation = Quaternion.LookRotation(dirToBoss, Vector3.up);
 
         // Durante el salto Roach atraviesa los colliders del boss y de su espada (si no, se topa con ellos y no avanza).
         IgnoreBossColliders(true);
@@ -158,7 +163,7 @@ public class PlayerRiposte : MonoBehaviour
         // pero nunca menos de Min Jump Distance, y sin pasar de su centro.
         float travel = Mathf.Max(minJumpDistance, startDist - landDistance);
         travel = Mathf.Min(travel, Mathf.Max(0f, startDist - 0.5f));
-        Vector3 landFlat = startPos - dirFromBoss * travel;
+        Vector3 landFlat = startPos + dirToBoss * travel;
         landFlat.y = startPos.y;
         float landY = FindGroundY(landFlat, startPos.y);
         Vector3 landPos = new Vector3(landFlat.x, landY, landFlat.z);
@@ -187,10 +192,11 @@ public class PlayerRiposte : MonoBehaviour
             }
 
             // Mira al boss todo el tiempo.
-            Vector3 look = boss.transform.position - transform.position;
+            // Si ya está encima del centro del boss, mantiene la dirección del inicio (no se voltea al otro lado).
+            Vector3 look = AimPoint() - transform.position;
             look.y = 0f;
-            if (look.sqrMagnitude > 0.01f)
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(look), turnSpeed * Time.deltaTime);
+            if (look.sqrMagnitude < 0.01f || Vector3.Dot(look.normalized, dirToBoss) < 0.3f) look = dirToBoss;
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(look), turnSpeed * Time.deltaTime);
 
             if (t >= takeoff && !tookOff) { tookOff = true; Takeoff?.Invoke(); }
 
@@ -246,11 +252,43 @@ public class PlayerRiposte : MonoBehaviour
         Time.fixedDeltaTime = baseFixedDelta;
     }
 
+    [Header("Sangre y pelos en el impacto")]
+    [SerializeField] private bool hitEffectEnabled = true;
+    [Tooltip("1 = como un golpe normal. Este es el golpe especial: más grande.")]
+    [SerializeField, Range(0.2f, 4f)] private float hitEffectIntensity = 2.2f;
+    [SerializeField] private Color bloodColor = new Color(0.55f, 0.02f, 0.03f, 1f);
+    [SerializeField] private Color furColor = new Color(0.42f, 0.36f, 0.3f, 1f);
+
+    // A dónde apunta el ataque: el pecho del boss (si su modelo es Humanoid) y si no, el centro de sus colliders.
+    // Así no depende de dónde esté el pivote del objeto, que en un jefe enorme puede quedar corrido.
+    private Vector3 AimPoint()
+    {
+        Animator a = boss.GetComponentInChildren<Animator>();
+        if (a != null && a.isHuman)
+        {
+            Transform chest = a.GetBoneTransform(HumanBodyBones.Chest);
+            if (chest == null) chest = a.GetBoneTransform(HumanBodyBones.Spine);
+            if (chest == null) chest = a.GetBoneTransform(HumanBodyBones.Hips);
+            if (chest != null) return chest.position;
+        }
+        CharacterController cc = boss.GetComponent<CharacterController>();
+        if (cc != null) return cc.bounds.center;
+        return boss.transform.position;
+    }
+
     private void DoImpact()
     {
         if (boss == null) return;
         Health bossHealth = boss.GetComponent<Health>();
         if (bossHealth != null) bossHealth.TakeDamage(damage);
+        if (hitEffectEnabled)
+        {
+            Vector3 from = transform.position + Vector3.up * 1.2f;
+            Collider bc = boss.GetComponentInChildren<Collider>();
+            Vector3 p = bc != null ? bc.ClosestPoint(from) : from + transform.forward;
+            Vector3 dir = (transform.forward + Vector3.up * 0.3f).normalized;
+            HitSplatter.Spawn(p, dir, hitEffectIntensity, bloodColor, furColor);
+        }
         // Sale volando hacia atrás; si el golpe lo mató, también, pero se queda tirado.
         if (bossHealth == null || !bossHealth.IsDead) boss.Knockback(transform.position);
         else boss.DeathKnockback(transform.position);

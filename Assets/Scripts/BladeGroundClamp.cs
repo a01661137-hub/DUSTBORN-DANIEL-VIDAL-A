@@ -25,6 +25,8 @@ public class BladeGroundClamp : MonoBehaviour
     [Header("Cuándo actúa")]
     [Tooltip("Marcado: solo corrige durante el Zarpazo y el Barrido (la embestida y el pisotón no se tocan). Necesita BossAI en el mismo objeto.")]
     [SerializeField] private bool onlyDuringSwingAttacks = true;
+    [Tooltip("Marcado: también corrige cuando el boss está arrodillado tras un parry, derribado, levantándose o muerto. Desmarcado: en esos estados la espada no se toca.")]
+    [SerializeField] private bool alsoWhenDown = true;
     [Tooltip("Escribe en la Console, cada 0.2 s mientras corrige, la altura de la punta y del piso. Úsalo si sigue atravesando.")]
     [SerializeField] private bool debugLogs = false;
 
@@ -51,8 +53,9 @@ public class BladeGroundClamp : MonoBehaviour
     private bool ShouldAct()
     {
         if (!onlyDuringSwingAttacks || boss == null) return true;
-        if (!boss.IsAttacking) return false;
-        return true; // todos los ataques, incluida la embestida
+        if (boss.IsAttacking) return true; // todos los ataques, incluida la embestida
+        if (alsoWhenDown && (boss.IsStaggered || boss.IsKnockedBack || boss.IsGettingUp || boss.IsDead)) return true;
+        return false;
     }
 
     private void LateUpdate()

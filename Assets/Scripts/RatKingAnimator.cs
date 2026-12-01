@@ -35,6 +35,8 @@ public class RatKingAnimator : MonoBehaviour
     [SerializeField] private float walkSpeedAtNormal = 3f;
     [SerializeField] private Vector2 animSpeedLimits = new Vector2(0.6f, 1.8f);
     [SerializeField] private float speedSmoothing = 10f;
+    [Tooltip("Marcado: las piernas solo caminan cuando el jefe decide avanzar. Si está pegado a ti y no puede avanzar, se queda en idle aunque el cuerpo se mueva un poco.")]
+    [SerializeField] private bool useIntendedSpeed = true;
 
     [Header("Zarpazo")]
     [SerializeField] private float attackCrossFade = 0.1f;
@@ -90,6 +92,9 @@ public class RatKingAnimator : MonoBehaviour
     private bool attacking;
     private int lastAttackSerial;
     private int lastTurnSerial;
+    private int lastHopSerial;
+    [Header("Saltito")]
+    [SerializeField] private float hopCrossFade = 0.1f;
     private float attackClipSpeed = 1f;
     private float settleUntil;
     private float exitWindowUntil;
@@ -120,7 +125,7 @@ public class RatKingAnimator : MonoBehaviour
         relay.Setup(animator, boss);
 
         hasIdle = animator.HasState(0, Animator.StringToHash(idleStateName));
-        if (boss != null) { lastAttackSerial = boss.AttackSerial; lastTurnSerial = boss.TurnSerial; }
+        if (boss != null) { lastAttackSerial = boss.AttackSerial; lastTurnSerial = boss.TurnSerial; lastHopSerial = boss.HopSerial; }
 
         if (!animator.HasState(0, Animator.StringToHash(walkStateName)))
             Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + walkStateName + "'.", this);
@@ -141,6 +146,8 @@ public class RatKingAnimator : MonoBehaviour
         delta.y = 0f;
         lastPosition = transform.position;
         float speed = delta.magnitude / dt;
+        // Las piernas siguen lo que el jefe decide caminar, no los empujones ni el temblor de los colliders.
+        if (useIntendedSpeed && boss != null) speed = Mathf.Min(speed, boss.IntendedSpeed);
         smoothedSpeed = Mathf.Lerp(smoothedSpeed, speed, speedSmoothing * dt);
 
         // ---- Muerte: se reproduce una vez y se queda tirado en el último frame ----
@@ -317,6 +324,35 @@ public class RatKingAnimator : MonoBehaviour
             smoothedSpeed = 0f;
             currentTarget = null;
             animator.speed = 1f;
+        }
+
+        // ---- Saltito de reacomodo (hacia adelante normal, hacia atrás rebobinado) ----
+        if (boss != null && boss.HopSerial != lastHopSerial)
+        {
+            lastHopSerial = boss.HopSerial;
+            chargeAttackActive = false;
+            chargeRunning = false;
+            string hopState = boss.HopAnimState;
+            if (animator.HasState(0, Animator.StringToHash(hopState)))
+            {
+                attacking = true;
+                float spd = boss.HopPlaySpeed;
+                if (boss.HopBackward)
+                {
+                    // Empieza en el último instante del clip y corre hacia atrás.
+                    attackClipSpeed = -spd;
+                    animator.speed = attackClipSpeed;
+                    animator.CrossFadeInFixedTime(hopState, hopCrossFade, 0, boss.HopClipSeconds * 0.999f);
+                }
+                else
+                {
+                    attackClipSpeed = spd;
+                    animator.speed = attackClipSpeed;
+                    animator.CrossFadeInFixedTime(hopState, hopCrossFade, 0, 0f);
+                }
+                if (debugLogs) Debug.Log("[RatKingAnimator] Saltito " + (boss.HopBackward ? "hacia atrás" : "hacia adelante"));
+            }
+            else Debug.LogWarning("[RatKingAnimator] El Animator no tiene un estado llamado '" + hopState + "' (el saltito).", this);
         }
 
         // ---- Zarpazo ----

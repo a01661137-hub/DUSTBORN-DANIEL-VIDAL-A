@@ -14,8 +14,14 @@ public class DeathScreen : MonoBehaviour
 
     [Header("Texto")]
     [SerializeField] private string deathText = "HAS MUERTO";
-    [SerializeField] private Color textColor = new Color(0.7f, 0.1f, 0.1f);
-    [SerializeField] private int fontSize = 64;
+    [SerializeField] private Color textColor = new Color(0.72f, 0.09f, 0.08f);
+    [SerializeField] private int fontSize = 96;
+    [Tooltip("Fuente .ttf del texto (la misma que pongas en el HUD). Vacío = fuente normal.")]
+    [SerializeField] private Font font;
+    [Tooltip("Banda oscura suave detrás del texto, como en los juegos soulslike.")]
+    [SerializeField, Range(0f, 1f)] private float bandOpacity = 0.75f;
+    [Tooltip("El texto empieza un poco más grande y se encoge mientras aparece.")]
+    [SerializeField, Range(1f, 1.5f)] private float introScale = 1.15f;
 
     [Header("Tiempos (segundos reales)")]
     [SerializeField] private float textFadeIn = 1.5f;   // cuánto tarda en aparecer el texto
@@ -35,6 +41,7 @@ public class DeathScreen : MonoBehaviour
     private float blackAlpha;
     private bool dead;
     private GUIStyle style;
+    private Texture2D bandTex;
 
     private void Start()
     {
@@ -144,19 +151,56 @@ public class DeathScreen : MonoBehaviour
             {
                 style = new GUIStyle(GUI.skin.label)
                 {
-                    fontSize = fontSize,
                     alignment = TextAnchor.MiddleCenter,
                     fontStyle = FontStyle.Bold
                 };
             }
+            if (bandTex == null)
+            {
+                bandTex = new Texture2D(1, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                for (int y = 0; y < 64; y++)
+                {
+                    float t = y / 63f;
+                    bandTex.SetPixel(0, y, new Color(1f, 1f, 1f, Mathf.Clamp01(1f - Mathf.Pow(Mathf.Abs(t * 2f - 1f), 2.2f))));
+                }
+                bandTex.Apply();
+            }
 
-            Rect rect = new Rect(0f, 0f, Screen.width, Screen.height);
+            float sc = Mathf.Max(0.5f, Screen.height / 1080f);
+            float k = Mathf.SmoothStep(0f, 1f, textAlpha);
+            float grow = Mathf.Lerp(introScale, 1f, k);
 
-            style.normal.textColor = new Color(0f, 0f, 0f, textAlpha * 0.8f);
-            GUI.Label(new Rect(rect.x + 3f, rect.y + 3f, rect.width, rect.height), deathText, style);
+            // Banda oscura que se desvanece arriba y abajo.
+            GUI.color = new Color(0f, 0f, 0f, bandOpacity * k);
+            GUI.DrawTexture(new Rect(0f, Screen.height * 0.5f - 150f * sc, Screen.width, 300f * sc), bandTex);
 
-            style.normal.textColor = new Color(textColor.r, textColor.g, textColor.b, textAlpha);
+            style.font = font;
+            style.fontSize = Mathf.RoundToInt(fontSize * sc * grow);
+            Rect rect = new Rect(0f, Screen.height * 0.5f - 90f * sc, Screen.width, 180f * sc);
+            float o = Mathf.Max(2f, 3f * sc);
+
+            // Sombra + brillo rojo suave + texto.
+            style.normal.textColor = new Color(0f, 0f, 0f, k * 0.9f);
+            GUI.Label(new Rect(rect.x + o, rect.y + o, rect.width, rect.height), deathText, style);
+            style.normal.textColor = new Color(textColor.r, 0f, 0f, k * 0.25f);
+            GUI.Label(new Rect(rect.x - o, rect.y, rect.width, rect.height), deathText, style);
+            GUI.Label(new Rect(rect.x + o, rect.y, rect.width, rect.height), deathText, style);
+
+            style.normal.textColor = new Color(textColor.r, textColor.g, textColor.b, k);
             GUI.Label(rect, deathText, style);
+
+            // Línea fina con rombo debajo.
+            float cx = Screen.width * 0.5f;
+            float ly = rect.yMax + 6f * sc;
+            float lw = Screen.width * 0.22f;
+            GUI.color = new Color(textColor.r, textColor.g * 0.8f, textColor.b * 0.8f, 0.8f * k);
+            GUI.DrawTexture(new Rect(cx - lw, ly, lw - 14f * sc, Mathf.Max(1f, 1.5f * sc)), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(cx + 14f * sc, ly, lw - 14f * sc, Mathf.Max(1f, 1.5f * sc)), Texture2D.whiteTexture);
+            Matrix4x4 m = GUI.matrix;
+            GUIUtility.RotateAroundPivot(45f, new Vector2(cx, ly + 0.75f * sc));
+            GUI.DrawTexture(new Rect(cx - 5f * sc, ly + 0.75f * sc - 5f * sc, 10f * sc, 10f * sc), Texture2D.whiteTexture);
+            GUI.matrix = m;
+            GUI.color = Color.white;
         }
 
         if (blackAlpha > 0.001f)

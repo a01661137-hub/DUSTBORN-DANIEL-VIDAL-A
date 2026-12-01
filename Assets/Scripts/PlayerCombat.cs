@@ -272,8 +272,22 @@ public class PlayerCombat : MonoBehaviour
             if (!alreadyHit.Add(target)) continue;
 
             target.TakeDamage(attack.damage * damageMultiplier);
+
+            if (hitEffectEnabled && target.GetComponent<BossAI>() != null)
+            {
+                Vector3 p = c.ClosestPoint(GetHitCenter(attack));
+                Vector3 dir = (transform.forward + Vector3.up * 0.25f).normalized;
+                HitSplatter.Spawn(p, dir, hitEffectIntensity, bloodColor, furColor);
+            }
         }
     }
+
+    [Header("Sangre y pelos al golpear al Rat King")]
+    [SerializeField] private bool hitEffectEnabled = true;
+    [Tooltip("1 = normal. Sube para más sangre y más pelos.")]
+    [SerializeField, Range(0.2f, 3f)] private float hitEffectIntensity = 1f;
+    [SerializeField] private Color bloodColor = new Color(0.55f, 0.02f, 0.03f, 1f);
+    [SerializeField] private Color furColor = new Color(0.42f, 0.36f, 0.3f, 1f);
 
     private void UpdateSwing(float normalized)
     {

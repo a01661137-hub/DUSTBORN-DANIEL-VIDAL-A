@@ -33,6 +33,16 @@ public class BossAttack
     [Tooltip("Marcado: mientras dura la ventana de golpe (Active) sale polvo siguiendo la punta de la espada, en curva, en vez de una sola nube al final. Pensado para el Barrido.")]
     public bool dustTrail = false;
 
+    [Header("Espada clavada (opcional, Zarpazo)")]
+    [Tooltip("Frame (del clip original) en que la espada se clava y se queda quieta en el piso. 0 = no se clava. Necesita llenar 'Phase 2 Stuck Parts' en Boss AI.")]
+    public int plantSwordFrame = 0;
+    [Tooltip("Frame en que la saca y vuelve a la mano.")]
+    public int pullSwordFrame = 0;
+    [Tooltip("Frames totales del clip (ya recortado). El código reparte el ataque en proporción: no depende de la velocidad de la animación.")]
+    public int plantClipFrames = 250;
+    [Tooltip("Metros que se hunde al clavarse. 0 = se queda donde la animación la deja.")]
+    public float plantSinkOffset = 0f;
+
     [Header("Cuándo se usa (distancia al jugador)")]
     public float minRange = 3f;
     public float maxRange = 7f;
@@ -330,6 +340,11 @@ public class BossAI : MonoBehaviour
 
         if (state == State.Dead) return;
 
+        HandleBodyOverlap();
+        if (hopping && state != State.Attack) { hopping = false; hopAirborne = false; } // el saltito se cortó (parry, derribo...)
+        // Si el ataque se interrumpe (parry, derribo...) con la espada clavada, se suelta sola.
+        if (swordPlanted && state != State.Attack && state != State.PhaseChange) SetSwordPlanted(false);
+        IntendedSpeed = 0f; // UpdateChase lo pone en cuanto avanza de verdad
         switch (state)
         {
             case State.Idle: UpdateIdle(); break;
@@ -337,13 +352,14 @@ public class BossAI : MonoBehaviour
                 // Attack y PhaseChange los controlan sus corrutinas.
         }
 
-        if (!knockbackFlying) ApplyGravity();
+        if (!knockbackFlying && !hopping) ApplyGravity(); // durante el saltito la altura la da el clip
     }
 
     // ---------- Estados ----------
 
     private void UpdateIdle()
     {
+        if (dormantUntilTutorial) return; // tutorial: no se activa hasta que Roach llegue al beacon
         if (playerHealth != null && playerHealth.IsDead) return;
 
         if (FlatDirectionToPlayer().magnitude <= aggroRange)
@@ -372,7 +388,25 @@ public class BossAI : MonoBehaviour
         float distance = toPlayer.magnitude;
         Vector3 direction = toPlayer.normalized;
 
-        Face(direction, turnSpeed);
+        // Pegado a ti, justo después de un ataque, o casi tocándote: no gira ni avanza (si no, el cuerpo entero vibra).
+        float edgeNow = EdgeDistanceToPlayer(distance);
+        bool settling = Time.time < attackEndedAt + postAttackSettleTime && edgeNow < settleEdgeDistance;
+        if (!settling) FacePlayer(turnSpeed);
+
+        // MODO PRUEBA: solo salta hacia adelante, hacia ti, una y otra vez. Sin ataques y sin caminar.
+        if (testHopForwardOnly)
+        {
+            if (Time.time >= nextHopTime && Time.time >= nextAttackTime && edgeNow > testHopMinEdgeDistance)
+                StartCoroutine(HopRoutine(false));
+            return;
+        }
+
+        // IA: decide qué ataque QUIERE hacer y, si Roach no está en su rango, a veces se reacomoda con un saltito.
+        if (attacksEnabled && hopEnabled && !settling && TryPlanHop(distance, out bool hopBackward))
+        {
+            StartCoroutine(HopRoutine(hopBackward));
+            return;
+        }
 
         BossAttack next = attacksEnabled ? ChooseAttack(distance) : null;
         if (next != null)
@@ -390,8 +424,77 @@ public class BossAI : MonoBehaviour
                       ". Revisa Min Range y Max Range en la lista Moveset.", this);
         }
 
-        if (distance > stoppingDistance)
-            controller.Move(direction * moveSpeed * SpeedMultiplier * Time.deltaTime);
+        // Avanza hacia ti, pero medido entre los BORDES de los dos cuerpos (no entre centros) y sin meterse en ti:
+        // si no, empuja contra tu collider cada fotograma y tiembla de lado a lado.
+        if (distance > stoppingDistance && !settling)
+        {
+            float step = moveSpeed * SpeedMultiplier * Time.deltaTime;
+            float edge = EdgeDistanceToPlayer(distance);
+            step = Mathf.Min(step, edge - contactGap);
+            if (step > 0.001f)
+            {
+                controller.Move(direction * step);
+                IntendedSpeed = step / Mathf.Max(0.0001f, Time.deltaTime);
+            }
+            else if (debugLog && Time.time >= nextNoMoveLog)
+            {
+                nextNoMoveLog = Time.time + 1f;
+                Debug.Log("[BossAI] no avanza hacia ti: distancia entre centros " + distance.ToString("F2") + " m, entre bordes " + edge.ToString("F2")
+                          + " m, Contact Gap " + contactGap.ToString("F2") + " m, Stopping Distance " + stoppingDistance.ToString("F2") + " m.", this);
+            }
+        }
+    }
+
+    /// <summary>Velocidad (m/s) con la que el jefe CAMINA por su propia decisión este fotograma. 0 si está parado, aunque se mueva por empujones o colliders. La lee RatKingAnimator para las piernas.</summary>
+    public float IntendedSpeed { get; private set; }
+    private float nextNoMoveLog;
+
+    [Header("Quieto al terminar un ataque pegado a ti")]
+    [Tooltip("Segundos que se queda sin girar ni avanzar después de un ataque, si estás pegado a él. Evita la vibración entre un pisotón y el siguiente.")]
+    [SerializeField] private float postAttackSettleTime = 0.5f;
+    [Tooltip("Solo cuenta como 'pegado' si el espacio entre los bordes de los dos cuerpos es menor que esto (metros).")]
+    [SerializeField] private float settleEdgeDistance = 2f;
+    private float attackEndedAt = -99f;
+
+    [Header("Cuerpos encimados")]
+    [Tooltip("Marcado: si los cuerpos del jefe y del jugador quedan metidos uno en el otro (por ejemplo tras un pisotón), se ignora la colisión entre ellos hasta que se separen. Así no se empujan cada fotograma y no vibra.")]
+    [SerializeField] private bool separateOverlap = true;
+    [Tooltip("Cuánto deben estar metidos (metros) para ignorar la colisión.")]
+    [SerializeField] private float overlapEnter = 0.03f;
+    [Tooltip("A cuántos metros de separación (entre bordes) se vuelve a activar la colisión.")]
+    [SerializeField] private float overlapExit = 0.25f;
+    private bool overlapIgnoring;
+
+    private void HandleBodyOverlap()
+    {
+        if (!separateOverlap || controller == null || playerCharacterController == null || player == null) return;
+
+        float edge = EdgeDistanceToPlayer(FlatDirectionToPlayer().magnitude);
+        if (!overlapIgnoring && edge < -overlapEnter)
+        {
+            overlapIgnoring = true;
+            Physics.IgnoreCollision(controller, playerCharacterController, true);
+            if (debugLog) Debug.Log("[BossAI] cuerpos encimados (" + edge.ToString("F2") + " m): se ignora la colisión hasta que se separen.", this);
+        }
+        else if (overlapIgnoring && edge > overlapExit)
+        {
+            overlapIgnoring = false;
+            if (!playerCollisionIgnored) Physics.IgnoreCollision(controller, playerCharacterController, false);
+        }
+    }
+
+    [Header("Contacto con el jugador")]
+    [Tooltip("Metros que deja libres entre su cuerpo y el tuyo al avanzar hacia ti. Más alto = se detiene antes de tocarte (menos temblor).")]
+    [SerializeField] private float contactGap = 0.15f;
+
+    // Distancia entre los bordes de las cápsulas del jefe y del jugador.
+    private float EdgeDistanceToPlayer(float centerDistance)
+    {
+        float bossR = controller != null ? controller.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.z) : 0f;
+        float playerR = 0.4f;
+        if (playerCharacterController != null)
+            playerR = playerCharacterController.radius * Mathf.Max(playerCharacterController.transform.lossyScale.x, playerCharacterController.transform.lossyScale.z);
+        return centerDistance - bossR - playerR;
     }
 
     private BossAttack ChooseAttack(float distance)
@@ -405,6 +508,10 @@ public class BossAI : MonoBehaviour
                 if (string.Equals(a.name, testOnlyAttack.Trim(), System.StringComparison.OrdinalIgnoreCase)) return a;
             return null;
         }
+
+        // El ataque que ya había decidido hacer tiene prioridad en cuanto Roach queda en su rango.
+        if (hopEnabled && wantedAttack != null && distance >= wantedAttack.minRange && distance <= wantedAttack.maxRange && !wantedHopPending)
+            return wantedAttack;
 
         float totalWeight = 0f;
         foreach (BossAttack a in moveset)
@@ -421,6 +528,269 @@ public class BossAI : MonoBehaviour
         }
 
         return null;
+    }
+
+    // ---------- Saltito (reacomodo) ----------
+
+    [Header("Saltito (reacomodo antes de atacar)")]
+    [SerializeField] private bool hopEnabled = true;
+    [Tooltip("Nombre del estado del Animator con el clip del saltito (grabado hacia ADELANTE). Hacia atrás se reproduce rebobinado.")]
+    [SerializeField] private string hopStateName = "Hop";
+    [Tooltip("Frames del clip ya recortado.")]
+    [SerializeField] private int hopClipFrames = 161;
+    [SerializeField] private float hopFps = 60f;
+    [Tooltip("Frame (del clip recortado) en que despega: sale polvo y empieza el arco del salto.")]
+    [SerializeField] private int hopTakeoffFrame = 100;
+    [Tooltip("Frame (del clip recortado) en que aterriza: sale polvo, tiembla la cámara y termina el arco.")]
+    [SerializeField] private int hopLandFrame = 120;
+    [Tooltip("Velocidad del saltito. 1 = como se grabó, 1.5 = 50% más rápido.")]
+    [SerializeField] private float hopSpeed = 1.25f;
+    [Tooltip("DISTANCIA del salto: multiplica lo que avanza el clip. 1 = lo que trae el clip, 2 = el doble de lejos. Necesita Position XZ SIN Bake Into Pose en el clip.")]
+    [SerializeField] private float hopMotionScale = 1.5f;
+    [Tooltip("ALTURA del salto: multiplica lo que sube el clip. 1 = lo que trae, 2 = el doble de alto. Necesita Position Y SIN Bake Into Pose en el clip.")]
+    [SerializeField] private float hopHeightScale = 2f;
+    [Tooltip("Metros que avanza el saltito (aproximado, solo para decidir si le sirve a la IA). Después del primer salto el juego mide el real; mira la Console.")]
+    [SerializeField] private float hopDistanceEstimate = 5f;
+    [Tooltip("Probabilidad de que, si Roach NO está en el rango del ataque que quiere hacer, se reacomode con un saltito (si no, camina o usa otro ataque).")]
+    [SerializeField, Range(0f, 1f)] private float hopChance = 0.7f;
+    [Tooltip("Probabilidad de hacer un saltito aunque Roach YA esté en rango, solo para que sea menos predecible.")]
+    [SerializeField, Range(0f, 1f)] private float hopRandomChance = 0.15f;
+    [Tooltip("Segundos mínimos entre un saltito y el siguiente.")]
+    [SerializeField] private float hopCooldown = 2.5f;
+    [Tooltip("Cuánto se puede pasar del rango del ataque al caer (metros).")]
+    [SerializeField] private float hopTolerance = 1.5f;
+    [Tooltip("Pausa antes de poder atacar después de caer (segundos).")]
+    [SerializeField] private float hopAfterPause = 0.25f;
+
+    [Header("Saltito: modo prueba")]
+    [Tooltip("SOLO PARA PROBAR: el boss no ataca ni camina; solo salta hacia adelante, hacia ti, cada Hop Cooldown segundos. Desmárcalo después.")]
+    [SerializeField] private bool testHopForwardOnly = true;
+    [Tooltip("En modo prueba no salta si el espacio entre los bordes de los dos cuerpos es menor que esto (metros). Aléjate para verlo saltar.")]
+    [SerializeField] private float testHopMinEdgeDistance = 1.5f;
+
+    // Los lee RatKingAnimator.
+    public int HopSerial { get; private set; }
+    public bool HopBackward { get; private set; }
+    public string HopAnimState => hopStateName;
+    public float HopPlaySpeed => Mathf.Max(0.1f, hopSpeed * SpeedMultiplier);
+    public float HopClipSeconds => Mathf.Max(0.05f, hopClipFrames / Mathf.Max(1f, hopFps));
+
+    private bool hopping;
+    private Vector3 hopAxis = Vector3.forward;
+    private float nextHopTime;
+    private float measuredHopForward, measuredHopBack;
+    private BossAttack wantedAttack;
+    private float wantedSince;
+    private bool wantedHopPending;   // ya decidió que va a saltar (tirada hecha)
+    private bool wantedRollDone;
+
+    private bool hopAirborne;
+    private float HopForwardMeters => measuredHopForward > 0.5f ? measuredHopForward : hopDistanceEstimate;
+    private float HopBackMeters => measuredHopBack > 0.5f ? measuredHopBack : hopDistanceEstimate;
+
+    private BossAttack PickWantedAttack()
+    {
+        float total = 0f;
+        foreach (BossAttack a in moveset) total += a.weight;
+        if (total <= 0f) return null;
+        float roll = Random.value * total;
+        foreach (BossAttack a in moveset)
+        {
+            roll -= a.weight;
+            if (roll <= 0f) return a;
+        }
+        return moveset.Count > 0 ? moveset[moveset.Count - 1] : null;
+    }
+
+    private bool HopPathBlocked(Vector3 dir, float meters)
+    {
+        float r = controller != null ? controller.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.z) : 0.5f;
+        // El rayo sale desde el borde de su cuerpo (no desde el centro) y mide solo lo que va a saltar.
+        Vector3 origin = transform.position + Vector3.up * 1.2f + dir * (r + 0.1f);
+        RaycastHit[] hits = Physics.RaycastAll(origin, dir, meters + 0.3f, ~0, QueryTriggerInteraction.Ignore);
+        foreach (RaycastHit h in hits)
+        {
+            Transform t = h.collider.transform;
+            if (t.IsChildOf(transform)) continue;
+            if (player != null && t.IsChildOf(player)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    // Decide si hace un saltito ahora. Devuelve true si sí (y en qué dirección).
+    private bool TryPlanHop(float distance, out bool backward)
+    {
+        backward = false;
+        if (Time.time < nextAttackTime || Time.time < nextHopTime) return false;
+        if (!string.IsNullOrWhiteSpace(testOnlyAttack)) return false;
+
+        // Elige (una sola vez) el ataque que quiere hacer y tira los dados de si va a saltar.
+        if (wantedAttack == null || Time.time - wantedSince > 4f)
+        {
+            wantedAttack = PickWantedAttack();
+            wantedSince = Time.time;
+            wantedRollDone = false;
+            wantedHopPending = false;
+        }
+        if (wantedAttack == null) return false;
+
+        bool inRange = distance >= wantedAttack.minRange && distance <= wantedAttack.maxRange;
+        float tol = Mathf.Max(0f, hopTolerance);
+
+        if (!wantedRollDone)
+        {
+            wantedRollDone = true;
+            wantedHopPending = Random.value < (inRange ? hopRandomChance : hopChance);
+        }
+        if (!wantedHopPending) return false;
+
+        bool forwardOk = distance - HopForwardMeters >= wantedAttack.minRange - tol
+                         && distance - HopForwardMeters <= wantedAttack.maxRange + tol
+                         && distance - HopForwardMeters > 0.5f;
+        bool backOk = distance + HopBackMeters >= wantedAttack.minRange - tol
+                      && distance + HopBackMeters <= wantedAttack.maxRange + tol
+                      && !HopPathBlocked(-FlatForward(), HopBackMeters);
+
+        if (!inRange)
+        {
+            // Necesita acercarse o alejarse: solo salta si la dirección correcta le sirve.
+            bool needForward = distance > wantedAttack.maxRange;
+            bool ok = needForward ? forwardOk : backOk;
+            if (!ok) { wantedHopPending = false; return false; }
+            backward = !needForward;
+        }
+        else
+        {
+            // Ya está en rango: salta a cualquier lado que lo deje en rango.
+            if (forwardOk && backOk) backward = Random.value < 0.5f;
+            else if (forwardOk) backward = false;
+            else if (backOk) backward = true;
+            else { wantedHopPending = false; return false; }
+        }
+
+        if (debugLog)
+            Debug.Log("[BossAI] quiere '" + wantedAttack.name + "' a distancia " + distance.ToString("F1") + ": saltito " + (backward ? "hacia atrás" : "hacia adelante"), this);
+        wantedHopPending = false; // ya saltó; al caer se evalúa de nuevo con el mismo ataque
+        return true;
+    }
+
+    // Lee en qué frame del clip del saltito va realmente el Animator. false = todavía no está en ese estado.
+    private bool ReadHopFrame(Animator anim, float clipFrames, out float frame, out bool done)
+    {
+        frame = 0f;
+        done = false;
+        if (anim == null) return false;
+
+        AnimatorStateInfo info;
+        if (anim.IsInTransition(0))
+        {
+            info = anim.GetNextAnimatorStateInfo(0);
+            if (!info.IsName(hopStateName)) return false;
+        }
+        else
+        {
+            info = anim.GetCurrentAnimatorStateInfo(0);
+            if (!info.IsName(hopStateName)) return false;
+        }
+
+        float nt = info.normalizedTime;
+        frame = Mathf.Clamp(nt, 0f, 1f) * clipFrames;
+        done = HopBackward ? nt <= 0.002f : nt >= 0.998f;
+        return true;
+    }
+
+    private IEnumerator HopRoutine(bool backward)
+    {
+        state = State.Attack;
+        currentAttack = null;
+        hopping = true;
+        telegraphing = false;
+        hitboxActive = false;
+        hopAxis = FlatForward();
+        Vector3 startPos = transform.position;
+
+        float speed = HopPlaySpeed;
+        float fps = Mathf.Max(1f, hopFps);
+        float n = hopClipFrames;
+        float duration = n / fps / speed;
+
+        // Hacia atrás el clip va rebobinado: los frames se recorren al revés.
+        float t1 = (backward ? n - hopLandFrame : hopTakeoffFrame) / fps / speed;
+        float t2 = (backward ? n - hopTakeoffFrame : hopLandFrame) / fps / speed;
+        if (t2 < t1) { float tmp = t1; t1 = t2; t2 = tmp; }
+
+        HopBackward = backward;
+        HopSerial++;
+
+        float t = 0f;
+        bool e1 = false, e2 = false;
+        Vector3 airStart = startPos;
+        float dirSign = backward ? -1f : 1f;
+        float span = Mathf.Max(1f, hopLandFrame - hopTakeoffFrame);
+        float timeout = duration * 1.6f + 0.6f;
+        Animator hopAnim = GetComponentInChildren<Animator>();
+        while (t < timeout)
+        {
+            t += Time.deltaTime;
+
+            // El arco sigue el frame REAL de la animación (así siempre van juntos, sin importar mezclas ni velocidades).
+            float frame;
+            bool animDone;
+            if (!ReadHopFrame(hopAnim, n, out frame, out animDone))
+            {
+                if (t < 0.3f)
+                {
+                    // Todavía no entra el estado Hop: espera.
+                    if (!e1) { FacePlayer(turnSpeed); hopAxis = FlatForward(); }
+                    yield return null;
+                    continue;
+                }
+                // Sin animación disponible: usa un reloj propio.
+                float tf = t * fps * speed;
+                frame = backward ? n - tf : tf;
+                animDone = backward ? frame <= 0f : frame >= n;
+            }
+            float p = backward ? (hopLandFrame - frame) / span : (frame - hopTakeoffFrame) / span;
+
+            // Hasta que despega sigue mirando a Roach; después queda fijo.
+            if (!e1) { FacePlayer(turnSpeed); hopAxis = FlatForward(); }
+
+            if (!e1 && p >= 0f)
+            {
+                e1 = true;
+                SpawnDustAt(transform.position, 2.2f, 1.2f, 22, true);
+            }
+
+            if (!e2 && p >= 1f)
+            {
+                e2 = true;
+                verticalVelocity = -2f;
+                ShakeCamera();
+                SpawnDustAt(transform.position, 3f, 1.5f, 30, true);
+            }
+            if (animDone && e2) break;
+            yield return null;
+        }
+
+        hopAirborne = false;
+        float moved = Mathf.Abs(Vector3.Dot(transform.position - startPos, hopAxis));
+        if (moved > 0.5f)
+        {
+            if (backward) measuredHopBack = moved;
+            else measuredHopForward = moved;
+        }
+        if (debugLog)
+            Debug.Log("[BossAI] el saltito " + (backward ? "hacia atrás" : "hacia adelante") + " avanzó " + moved.ToString("F1")
+                      + " m. Si se ve muy corto, sube Hop Motion Scale. Si no avanza nada, desmarca Bake Into Pose Position XZ en el clip.", this);
+
+        hopping = false;
+        nextHopTime = Time.time + hopCooldown;
+        nextAttackTime = Time.time + hopAfterPause;
+        wantedRollDone = true;     // tras caer ataca (o camina) sin volver a tirar el dado para el mismo ataque
+        wantedHopPending = false;
+        attackEndedAt = Time.time;
+        state = State.Chase;
     }
 
     // ---------- Corrutinas ----------
@@ -440,6 +810,31 @@ public class BossAI : MonoBehaviour
     /// <summary>Lo llama RatKingAnimator: mueve al boss lo que se desplazó el clip (solo en ataques con Use Animation Motion).</summary>
     public void ApplyAnimationMotion(Vector3 worldDelta)
     {
+        // Saltito: se mueve lo que se mueve el clip (adelante, o al revés si va rebobinado), en línea recta,
+        // con la distancia y la altura multiplicadas por Hop Motion Scale y Hop Height Scale.
+        if (hopping)
+        {
+            Vector3 flat = new Vector3(worldDelta.x, 0f, worldDelta.z);
+            Vector3 move = hopAxis * (Vector3.Dot(flat, hopAxis) * hopMotionScale);
+            move.y = worldDelta.y * hopHeightScale;
+
+            // No se mete dentro del jugador al saltar hacia él.
+            Vector3 toPlayer = FlatDirectionToPlayer();
+            float d = toPlayer.magnitude;
+            Vector3 mFlat = new Vector3(move.x, 0f, move.z);
+            if (d > 0.01f && mFlat.sqrMagnitude > 0f && Vector3.Dot(mFlat, toPlayer / d) > 0f)
+            {
+                float allowed = Mathf.Max(0f, EdgeDistanceToPlayer(d) - contactGap);
+                if (mFlat.magnitude > allowed)
+                {
+                    Vector3 limited = mFlat.normalized * allowed;
+                    move.x = limited.x; move.z = limited.z;
+                }
+            }
+            if (move.sqrMagnitude > 0f) controller.Move(move);
+            return;
+        }
+
         if (state != State.Attack || currentAttack == null || !currentAttack.useAnimationMotion) return;
         worldDelta.y = 0f;
         // Solo el avance hacia adelante: el clip puede traer un poco de desvío lateral y así no se va en diagonal.
@@ -471,6 +866,7 @@ public class BossAI : MonoBehaviour
         state = State.Attack;
         currentAttack = attack;
         playerHitThisAttack = false;
+        wantedAttack = null; // el siguiente ataque se decide de nuevo
 
         bool enraged = phase == 2;
         float windup = attack.windup * (enraged ? phase2WindupMultiplier : 1f);
@@ -485,11 +881,15 @@ public class BossAI : MonoBehaviour
         CurrentAttackAnimState = attack.animationState;
         CurrentAttackDuration = Mathf.Max(0.1f, windup + attack.active + attack.recovery);
         AttackSerial++;
+        AttackWindupStarted?.Invoke();
         if (weaponAnimationEnabled)
             GetPoses(attack, out poseStart, out poseEnd);
 
         if (attack.extraDustFrames != null && attack.extraDustFrames.Length > 0)
             StartCoroutine(ExtraDustRoutine(attack));
+
+        if (attack.plantSwordFrame > 0 && attack.pullSwordFrame > attack.plantSwordFrame && phase2StuckParts != null && phase2StuckParts.Length > 0)
+            StartCoroutine(SwordPlantRoutine(attack, CurrentAttackDuration));
 
         // El pisotón salta durante el aviso y cae justo cuando empieza el golpe.
         // (Si el pisotón trae su propia animación, el salto lo hace el clip, no el código.)
@@ -505,7 +905,7 @@ public class BossAI : MonoBehaviour
             t += Time.deltaTime;
             PoseWindup(t / Mathf.Max(windup, 0.01f));
             SetColor(telegraphColor);
-            if (t < windup * 0.6f) Face(FlatDirectionToPlayer().normalized, turnSpeed);
+            if (t < windup * 0.6f) FacePlayer(turnSpeed);
             if (attack.shape == AttackShape.Charge) UpdateChargeMarker(attack, false);
             yield return null;
         }
@@ -626,13 +1026,14 @@ public class BossAI : MonoBehaviour
             while (fix < 0.4f)
             {
                 fix += Time.deltaTime;
-                Face(FlatDirectionToPlayer().normalized, turnSpeed * 2f);
+                FacePlayer(turnSpeed * 2f);
                 yield return null;
             }
         }
 
         nextAttackTime = Time.time + restTime;
         currentAttack = null;
+        attackEndedAt = Time.time;
         state = State.Chase;
     }
 
@@ -655,6 +1056,106 @@ public class BossAI : MonoBehaviour
     [SerializeField] private int phase2ShakeEndFrame = 290;
     [SerializeField] private float phase2ShakeMagnitude = 0.2f;
 
+    [Header("Espada clavada (fase 2 y Zarpazo)")]
+    [Tooltip("Partes de la espada que se quedan fijas en el suelo mientras está clavada (fase 2 y Zarpazo): arrastra aquí el MODELO de la espada y el Bone Blade Tip. No pongas el Bone Blade Pivot. Vacío = la espada sigue pegada a la mano.")]
+    [SerializeField] private Transform[] phase2StuckParts;
+    [Tooltip("Frame en que la espada se clava y se queda quieta en el piso.")]
+    [SerializeField] private int phase2SwordPlantFrame = 81;
+    [Tooltip("Frame en que la saca y vuelve a la mano.")]
+    [SerializeField] private int phase2SwordPullFrame = 417;
+
+    [Tooltip("Metros que se hunde la espada en el piso al clavarse (hacia abajo). Sube el valor si queda flotando; 0 = se queda donde la animación la dejó.")]
+    [SerializeField] private float phase2PlantSinkOffset = 0.15f;
+    [Tooltip("Segundos que tarda en hundirse esos metros. 0 = de golpe.")]
+    [SerializeField] private float phase2PlantSinkTime = 0.12f;
+
+    private bool swordPlanted;
+
+    private void SetSwordPlanted(bool planted)
+    {
+        SetSwordPlanted(planted, phase2PlantSinkOffset, phase2PlantSinkTime);
+    }
+
+    private void SetSwordPlanted(bool planted, float sink, float sinkTime)
+    {
+        swordPlanted = planted;
+        if (phase2StuckParts == null) return;
+        foreach (Transform t in phase2StuckParts)
+        {
+            if (t == null) continue;
+            PinToWorldPose pin = t.GetComponent<PinToWorldPose>();
+            if (planted) { if (pin == null) pin = t.gameObject.AddComponent<PinToWorldPose>(); pin.SinkTo(sink, sinkTime); }
+            else if (pin != null) pin.Release();
+        }
+    }
+
+    // Zarpazo: la espada se queda clavada entre dos frames del clip (se reparten en proporción a la duración del ataque).
+    private IEnumerator SwordPlantRoutine(BossAttack attack, float duration)
+    {
+        float total = Mathf.Max(1, attack.plantClipFrames);
+        float start = Time.time;
+        float plantAt = start + attack.plantSwordFrame / total * duration;
+        float pullAt = start + Mathf.Max(attack.pullSwordFrame, attack.plantSwordFrame) / total * duration;
+
+        while (Time.time < plantAt) yield return null;
+        SetSwordPlanted(true, attack.plantSinkOffset, 0.05f);
+        while (Time.time < pullAt) yield return null;
+        SetSwordPlanted(false);
+    }
+
+    [Header("Cámara y efectos del grito de fase 2")]
+    [Tooltip("Marcado: la cámara deja al jugador y encuadra la cabeza del jefe durante el grito.")]
+    [SerializeField] private bool phase2CameraEnabled = true;
+    [Tooltip("Hueso de la cabeza (o un objeto vacío en la cabeza). La cámara lo sigue mientras baja y sube la cabeza. Si lo dejas vacío usa la cabeza del Humanoid, y si no hay, un punto a Focus Height metros sobre el jefe.")]
+    [SerializeField] private Transform phase2FocusPoint;
+    [SerializeField] private float phase2FocusHeight = 3f;
+    [Tooltip("Frame en que empieza a acercarse al pico (la cabeza empieza a subir, después de clavar la espada).")]
+    [SerializeField] private int phase2ZoomStartFrame = 90;
+    [Tooltip("Frame del pico: cabeza arriba, pisotón. Ahí la cámara queda quieta, con el acercamiento máximo.")]
+    [SerializeField] private int phase2ZoomPeakFrame = 193;
+    [Tooltip("Frame en que la cámara vuelve al jugador (un poco después de terminar el grito).")]
+    [SerializeField] private int phase2CameraEndFrame = 310;
+    [Tooltip("Punto de la boca de donde sale el viento y la saliva. Vacío = el mismo punto de la cabeza.")]
+    [SerializeField] private Transform phase2MouthPoint;
+    [SerializeField] private bool phase2RoarEffect = true;
+
+    private Transform ResolveFocusPoint()
+    {
+        if (phase2FocusPoint != null) return phase2FocusPoint;
+        Animator a = GetComponentInChildren<Animator>();
+        if (a != null && a.isHuman)
+        {
+            Transform h = a.GetBoneTransform(HumanBodyBones.Head);
+            if (h != null) return h;
+        }
+        return null;
+    }
+
+    // La cámara baja con la cabeza, sube con ella, se queda quieta en el pico del grito y regresa al jugador.
+    private IEnumerator PhaseCameraRoutine()
+    {
+        if (!phase2CameraEnabled || cameraShaker == null) yield break;
+
+        float fps = Mathf.Max(1f, phase2ClipFps);
+        float start = Time.time;
+        cameraShaker.BeginBossFocus(transform, ResolveFocusPoint(), phase2FocusHeight);
+        try
+        {
+            while (true)
+            {
+                float frame = (Time.time - start) * fps;
+                if (frame >= phase2CameraEndFrame) break;
+                float z = Mathf.InverseLerp(phase2ZoomStartFrame, Mathf.Max(phase2ZoomStartFrame + 1, phase2ZoomPeakFrame), frame);
+                cameraShaker.SetBossFocusZoom(Mathf.SmoothStep(0f, 1f, z));
+                yield return null;
+            }
+        }
+        finally
+        {
+            if (cameraShaker != null) cameraShaker.EndBossFocus();
+        }
+    }
+
     // Polvo, pisotón y temblor en los frames del clip de fase 2.
     private IEnumerator PhaseEventsRoutine()
     {
@@ -665,8 +1166,18 @@ public class BossAI : MonoBehaviour
         var events = new System.Collections.Generic.List<(int frame, int kind)>();
         if (phase2SwordDustFrames != null) foreach (int f in phase2SwordDustFrames) events.Add((f, 0));
         if (phase2StompFrames != null) foreach (int f in phase2StompFrames) events.Add((f, 1));
-        if (phase2ShakeStartFrame > 0 && phase2ShakeEndFrame > phase2ShakeStartFrame) events.Add((phase2ShakeStartFrame, 2));
-        events.Sort((x, y) => x.frame.CompareTo(y.frame));
+        if (phase2ShakeStartFrame > 0 && phase2ShakeEndFrame > phase2ShakeStartFrame)
+        {
+            events.Add((phase2ShakeStartFrame, 2));
+            if (phase2RoarEffect) events.Add((phase2ShakeStartFrame, 3));
+        }
+        if (phase2StuckParts != null && phase2StuckParts.Length > 0)
+        {
+            events.Add((phase2SwordPlantFrame, 4));
+            events.Add((phase2SwordPullFrame, 5));
+        }
+        // Mismo frame: primero el polvo y luego soltar o clavar la espada (para que el polvo salga de donde está la punta).
+        events.Sort((x, y) => x.frame != y.frame ? x.frame.CompareTo(y.frame) : x.kind.CompareTo(y.kind));
 
         foreach (var e in events)
         {
@@ -684,30 +1195,61 @@ public class BossAI : MonoBehaviour
                 SpawnDustAt(transform.position, 3.5f, 1.4f, 30, true);
                 ShakeCamera();
             }
-            else if (cameraShaker != null)
+            else if (e.kind == 2)
             {
-                cameraShaker.Shake((phase2ShakeEndFrame - phase2ShakeStartFrame) / fps, phase2ShakeMagnitude);
+                if (cameraShaker != null)
+                    cameraShaker.Shake((phase2ShakeEndFrame - phase2ShakeStartFrame) / fps, phase2ShakeMagnitude);
+            }
+            else if (e.kind == 4) SetSwordPlanted(true);
+            else if (e.kind == 5) SetSwordPlanted(false);
+            else
+            {
+                // Viento y saliva saliendo de la boca durante el grito.
+                Transform mouth = phase2MouthPoint != null ? phase2MouthPoint : ResolveFocusPoint();
+                RatKingRoarEffect fx = new GameObject("RoarFX").AddComponent<RatKingRoarEffect>();
+                fx.Play(mouth, transform, (phase2ShakeEndFrame - phase2ShakeStartFrame) / fps, phase2FocusHeight);
             }
         }
     }
 
-    private IEnumerator PhaseChangeRoutine()
+    private IEnumerator PhaseChangeRoutine(bool changePhase = true)
     {
         state = State.PhaseChange;
-        if (!testRoarOnEveryHit) phase = 2; // en la prueba no se cambia de fase
-        SetColor(testRoarOnEveryHit ? BaseColor : phase2Color);
+        if (changePhase && !testRoarOnEveryHit) phase = 2; // en la prueba y en el tutorial no se cambia de fase
+        SetColor(!changePhase || testRoarOnEveryHit ? BaseColor : phase2Color);
         PhaseSerial++;
 
         float roarTime = phase2ClipFrames > 0 ? phase2ClipFrames / Mathf.Max(1f, phase2ClipFps) : phaseChangeDuration;
-        if (phase2ClipFrames > 0) StartCoroutine(PhaseEventsRoutine());
+        if (phase2ClipFrames > 0) { StartCoroutine(PhaseEventsRoutine()); StartCoroutine(PhaseCameraRoutine()); }
 
         // Invulnerable mientras ruge, para que no lo maten en plena transición.
         health.Invulnerable = true;
         yield return new WaitForSeconds(roarTime);
         health.Invulnerable = false;
+        SetSwordPlanted(false); // por si el clip terminó antes del frame de sacarla
 
         nextAttackTime = Time.time + restTime;
         state = State.Chase;
+    }
+
+    // ---------- Tutorial de combate ----------
+
+    [Header("Tutorial de combate")]
+    [Tooltip("Marcado: el jefe se queda quieto (aunque Roach se acerque) hasta que el tutorial lo active con el grito. Lo quita el script TutorialCombat.")]
+    [SerializeField] private bool dormantUntilTutorial = false;
+
+    /// <summary>Se dispara cada vez que el jefe empieza un ataque (al empezar el aviso).</summary>
+    public event System.Action AttackWindupStarted;
+
+    public void SetDormant(bool dormant) { dormantUntilTutorial = dormant; }
+
+    /// <summary>Hace el grito de la fase 2 (con la cámara cinemática) SIN cambiar de fase, y luego empieza a pelear.</summary>
+    public void BeginTutorialEncounter()
+    {
+        dormantUntilTutorial = false;
+        if (state != State.Idle && state != State.Chase) return;
+        IsEngaged = true;
+        StartCoroutine(PhaseChangeRoutine(false));
     }
 
     // Recorrido total de la embestida: el normal más los metros extra para pasar de largo.
@@ -744,8 +1286,14 @@ public class BossAI : MonoBehaviour
         if (testNoDamage) finalDamage = 0f;
 
         bool damageApplied = false;
+        float healthBefore = playerHealth.Current;
         if (finalDamage > 0f)
             damageApplied = playerHealth.TakeDamage(finalDamage); // respeta los i-frames de la esquiva
+
+        if (debugLog)
+            Debug.Log("[BossAI] '" + attack.name + "' (" + outcome + "): daño del ataque " + damage.ToString("F1") + ", daño final " + finalDamage.ToString("F1")
+                      + ", vida de Roach " + healthBefore.ToString("F1") + " -> " + playerHealth.Current.ToString("F1") + " de " + playerHealth.Max.ToString("F0")
+                      + (damageApplied ? "" : " (no se aplicó)"), playerHealth);
 
         // La Embestida, el Barrido, el Pisotón y el Zarpazo derriban al jugador (solo si el golpe sí entró, no si lo bloqueas).
         // El Zarpazo usa su propia animación de derribo; los demás, la de siempre.
@@ -757,8 +1305,30 @@ public class BossAI : MonoBehaviour
             playerMovement.StartKnockdown(transform.position,
                 attack.shape == AttackShape.TipSphere ? PlayerController.KnockdownKind.Zarpazo : PlayerController.KnockdownKind.Standard);
 
-        if (outcome == HitOutcome.Parried) Stagger();
+        // Racha de parries: el parry suma, un golpe que entra completo la reinicia, un bloqueo la conserva.
+        if (playerShield != null) playerShield.RegisterOutcome(outcome, damageApplied);
+
+        if (outcome == HitOutcome.Parried)
+        {
+            if (parrySparksEnabled && player != null)
+            {
+                // Chispas en el choque: delante de Roach, hacia el lado del boss.
+                Vector3 toBoss = transform.position - player.position;
+                toBoss.y = 0f;
+                toBoss = toBoss.sqrMagnitude > 0.001f ? toBoss.normalized : player.forward;
+                Vector3 point = player.position + Vector3.up * 1.3f + toBoss * 0.7f;
+                // El parry que completa la racha (el que desbloquea el especial) suelta más chispas.
+                float sparkK = playerShield != null && playerShield.ParriesRequired > 0 && playerShield.SpecialUnlocked ? 1.7f : 1f;
+                ParrySparks.Spawn(point, toBoss + Vector3.up * 0.35f, parrySparksIntensity * sparkK);
+            }
+            Stagger();
+        }
     }
+
+    [Header("Chispas del parry")]
+    [SerializeField] private bool parrySparksEnabled = true;
+    [Tooltip("1 = normal. Sube para más chispas y más luz.")]
+    [SerializeField, Range(0.2f, 3f)] private float parrySparksIntensity = 1.2f;
 
     private float EffectiveRadius(BossAttack attack)
     {
@@ -1189,6 +1759,21 @@ public class BossAI : MonoBehaviour
     /// <summary>Sube 1 cada vez que sale volando.</summary>
     public int KnockbackSerial { get; private set; }
 
+    [Header("Salir volando (ataque especial)")]
+    [Tooltip("Si está activo, sale disparado siempre hacia ATRÁS de su propio cuerpo (como lo anima el clip), sin importar dónde cayó Roach. Si no, se aleja del punto del golpe.")]
+    public bool knockbackAlongBodyBack = true;
+
+    private Vector3 KnockbackDirection(Vector3 fromPosition)
+    {
+        Vector3 back = -transform.forward;
+        back.y = 0f;
+        if (knockbackAlongBodyBack && back.sqrMagnitude > 0.01f) return back.normalized;
+
+        Vector3 away = transform.position - fromPosition;
+        away.y = 0f;
+        return away.sqrMagnitude > 0.01f ? away.normalized : back.normalized;
+    }
+
     /// <summary>El golpe del ataque especial lo manda volando, lejos de ese punto.</summary>
     public void Knockback(Vector3 fromPosition)
     {
@@ -1201,9 +1786,7 @@ public class BossAI : MonoBehaviour
         health.DamageTakenMultiplier = 1f;
         specialLock = false;
 
-        Vector3 away = transform.position - fromPosition;
-        away.y = 0f;
-        away = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+        Vector3 away = KnockbackDirection(fromPosition);
         StartCoroutine(KnockbackRoutine(away));
     }
 
@@ -1213,9 +1796,7 @@ public class BossAI : MonoBehaviour
         if (state != State.Dead || DiedAfterKnockback) return;
         DiedAfterKnockback = true;
 
-        Vector3 away = transform.position - fromPosition;
-        away.y = 0f;
-        away = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+        Vector3 away = KnockbackDirection(fromPosition);
         StartCoroutine(KnockbackRoutine(away, true));
     }
 
@@ -1409,6 +1990,58 @@ public class BossAI : MonoBehaviour
         return f.sqrMagnitude > 0.0001f ? f.normalized : Vector3.forward;
     }
 
+    [Header("Giro cuando estás muy cerca")]
+    [Tooltip("No gira si ya te está mirando con menos de estos grados de diferencia. Evita que tiemble de lado a lado.")]
+    [SerializeField] private float faceDeadZoneDegrees = 4f;
+    [Tooltip("Dentro de esta distancia (metros) gira cada vez más despacio, porque cualquier movimiento tuyo cambia mucho el ángulo.")]
+    [SerializeField] private float closeTurnDistance = 3f;
+    [Tooltip("Qué tanto gira cuando estás pegado a él (0.25 = a un cuarto de la velocidad normal).")]
+    [SerializeField, Range(0.05f, 1f)] private float closeTurnMinMultiplier = 0.25f;
+    [Tooltip("Si estás más cerca que esto (metros, entre centros), deja de girar del todo.")]
+    [SerializeField] private float faceMinDistance = 0.8f;
+
+    [Header("Giro suavizado (pegado a ti)")]
+    [Tooltip("Segundos de retraso con que el jefe 'sigue' tu posición cuando estás pegado a él. Más alto = menos nervioso, pero tarda más en orientarse al rodearlo.")]
+    [SerializeField] private float aimSmoothClose = 0.35f;
+    [Tooltip("A partir de cuántos metros (entre bordes) deja de suavizar y te sigue directo.")]
+    [SerializeField] private float closeSmoothDistance = 4f;
+    [Tooltip("Velocidad máxima de giro (grados por segundo) cuando estás pegado. Lejos puede girar más rápido.")]
+    [SerializeField] private float closeMaxTurnRate = 150f;
+    [SerializeField] private float farMaxTurnRate = 540f;
+
+    private Vector3 aimPoint, aimVelocity;
+    private float lastAimTime = -99f;
+
+    // Gira hacia el jugador. Apunta a una versión suavizada de tu posición (más suave cuanto más pegado estés),
+    // con zona muerta y velocidad de giro limitada, para que tus pasos no lo hagan oscilar de lado a lado.
+    private void FacePlayer(float speed)
+    {
+        Vector3 playerPos = player.position;
+        Vector3 toReal = playerPos - transform.position; toReal.y = 0f;
+        float dReal = toReal.magnitude;
+        if (dReal < faceMinDistance || dReal < 0.001f) return;
+
+        float edge = EdgeDistanceToPlayer(dReal);
+        float farK = Mathf.Clamp01(edge / Mathf.Max(0.1f, closeSmoothDistance)); // 0 = pegado, 1 = lejos
+
+        // Si hace rato que no apuntaba, empieza directo en tu posición.
+        if (Time.time - lastAimTime > 0.25f) { aimPoint = playerPos; aimVelocity = Vector3.zero; }
+        lastAimTime = Time.time;
+        aimPoint = Vector3.SmoothDamp(aimPoint, playerPos, ref aimVelocity, Mathf.Lerp(aimSmoothClose, 0.02f, farK));
+
+        Vector3 to = aimPoint - transform.position; to.y = 0f;
+        if (to.sqrMagnitude < 0.0001f) return;
+
+        Quaternion target = Quaternion.LookRotation(to.normalized);
+        float angle = Quaternion.Angle(transform.rotation, target);
+        if (angle < faceDeadZoneDegrees) return;
+
+        float mult = Mathf.Lerp(closeTurnMinMultiplier, 1f, farK);
+        float step = angle * Mathf.Clamp01(speed * mult * Time.deltaTime);
+        step = Mathf.Min(step, Mathf.Lerp(closeMaxTurnRate, farMaxTurnRate, farK) * Time.deltaTime);
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, target, step);
+    }
+
     private void Face(Vector3 direction, float speed)
     {
         if (direction.sqrMagnitude < 0.001f) return;
@@ -1545,5 +2178,48 @@ public class BossAI : MonoBehaviour
                     break;
             }
         }
+    }
+}
+
+/// <summary>Deja un objeto quieto en el mundo (posición y rotación) aunque su padre se mueva. Lo usa BossAI para la espada clavada.</summary>
+[DefaultExecutionOrder(32000)]
+public class PinToWorldPose : MonoBehaviour
+{
+    private Vector3 pos;
+    private Quaternion rot;
+    private float sink, sinkTarget, sinkSpeed;
+    private Vector3 handLocalPos;
+    private Quaternion handLocalRot;
+
+    private void Awake()
+    {
+        pos = transform.position;
+        rot = transform.rotation;
+        // Pose original respecto a la mano: se restaura exacta al soltarla (el hundimiento no se queda).
+        handLocalPos = transform.localPosition;
+        handLocalRot = transform.localRotation;
+    }
+
+    /// <summary>Suelta el objeto: vuelve a su posición y rotación originales en la mano, sin hundimiento.</summary>
+    public void Release()
+    {
+        enabled = false;
+        transform.localPosition = handLocalPos;
+        transform.localRotation = handLocalRot;
+        Destroy(this);
+    }
+
+    /// <summary>Hunde el objeto esos metros hacia abajo, en esos segundos (0 = de golpe).</summary>
+    public void SinkTo(float meters, float seconds)
+    {
+        sinkTarget = meters;
+        sinkSpeed = seconds > 0.001f ? Mathf.Abs(meters) / seconds : float.MaxValue;
+        if (seconds <= 0.001f) sink = meters;
+    }
+
+    private void LateUpdate()
+    {
+        sink = Mathf.MoveTowards(sink, sinkTarget, sinkSpeed * Time.deltaTime);
+        transform.SetPositionAndRotation(pos + Vector3.down * sink, rot);
     }
 }

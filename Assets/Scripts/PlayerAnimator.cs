@@ -120,6 +120,7 @@ public class PlayerAnimator : MonoBehaviour
     // ---- Nombres de los estados del Animator (Base Layer). Si alguno se llama distinto en tu Animator, cámbialo aquí. ----
     private const string SpeedParameter = "Speed";
     private const string LocomotionState = "Locomotion";
+    private const string HealState = "Heal"; // curarse con las frutitas (cuerpo completo, estando quieto)
     private const string LocomotionArmedState = "LocomotionArmed"; // opcional: igual que Locomotion pero con el idle de pelea (armas en las manos)
     private const string StanceIdleState = "StanceIdle";
     private const string StanceForwardState = "StanceForward";
@@ -147,6 +148,13 @@ public class PlayerAnimator : MonoBehaviour
     private const string SpecialState = "SpecialAttack"; // salto con golpe hacia abajo tras un parry exitoso
     private const string SheatheState = "Sheathe"; // guardar armas: el mismo clip de Draw con Speed -1 (opcional)
     private const string DrawState = "Draw"; // sacar espada y escudo de la espalda (opcional)
+    private const string FreeFallState = "FreeFall"; // caída larga en el aire (opcional)
+    private const string LandRollState = "LandRoll"; // rodada al aterrizar de una caída larga (opcional)
+    private const float FreeFallCrossFade = 0.2f;
+    private const float LandRollCrossFade = 0.08f;
+    private const float LandRollExitCrossFade = 0.2f;
+    private const string MantleState = "Mantle"; // animación de subir a la parte de arriba de la pared (opcional)
+    private const float MantleCrossFade = 0.1f;
     private const string ClimbState = "Climb"; // animación de desplazarse pegado a la pared (opcional)
     private const string JumpState = "Jump";       // salto estando parado o caminando
     private const string JumpRunState = "JumpRun"; // salto corriendo (opcional: si no existe usa Jump)
@@ -172,6 +180,18 @@ public class PlayerAnimator : MonoBehaviour
     private int lastStanceMode;        // 0 = normal, 1 = pasos de escudo en la Base Layer, 2 = capa de piernas
     private int guardTorsoLayerIndex = -1;
     private bool hasArmedLoco;
+
+    // ---- Curarse (frutitas) ----
+    private PlayerHealing healing;
+    private bool healAnimAvailable;
+    private int healLayerIndex = -1;
+    private float healLayerWeight;
+    private bool wasHealing;
+    private bool healFullBody;      // quieto: cuerpo completo; en movimiento: piernas de caminar + capa de brazos
+    private float healStartTime;
+    private float healAnimSpeedNow = 1f;
+    private const string HealLayerName = "Heal Layer";
+    private const float HealCrossFade = 0.15f;
     private int sideUpperIndex = -1;
     private bool sideUpperActive;
     private float sideUpperWeight;
@@ -195,6 +215,9 @@ public class PlayerAnimator : MonoBehaviour
     private PlayerShield shield;
     private Health health;
     private bool wasClimbing;
+    private bool fallAvailable, landRollAvailable, wasFreeFalling, wasLandRolling;
+    private bool mantleAvailable;
+    private bool wasMantling;
     private PlayerArmament armament;
     private bool drawAnimAvailable;
     private bool wasSpecial;
@@ -267,6 +290,16 @@ public class PlayerAnimator : MonoBehaviour
         SetupGuardTorsoLayer();
         hasArmedLoco = animator.HasState(0, Animator.StringToHash(LocomotionArmedState));
         if (hasArmedLoco) Debug.Log("[Armas] Usando LocomotionArmed: idle de pelea cuando tiene las armas en las manos.", this);
+        fallAvailable = animator.HasState(0, Animator.StringToHash(FreeFallState));
+        landRollAvailable = animator.HasState(0, Animator.StringToHash(LandRollState));
+        if (player != null) { player.FreeFallAvailable = fallAvailable; player.LandRollAvailable = landRollAvailable; }
+        mantleAvailable = animator.HasState(0, Animator.StringToHash(MantleState));
+        if (player != null) player.MantleClipAvailable = mantleAvailable;
+        healing = GetComponent<PlayerHealing>();
+        healAnimAvailable = animator.HasState(0, Animator.StringToHash(HealState));
+        SetupHealLayer();
+        if (!healAnimAvailable)
+            Debug.LogWarning("[Curación] La Base Layer no tiene un estado llamado '" + HealState + "': estando quieto no se verá la animación de curarse (revisa el nombre, sin espacios al final).", this);
         SetupSideUpperLayer();
         SetupDrawLayer();
         hasGuardStepStates = animator.HasState(0, Animator.StringToHash(GuardStepLeftState))
@@ -320,6 +353,7 @@ public class PlayerAnimator : MonoBehaviour
         UpdateGuardTorsoLayer(dt);
         UpdateDrawLayer(dt);
         UpdateArmedLocomotion();
+        UpdateHealLayer(dt);
 
         // El primer estado que se reproduce es el inicial del Animator (Locomotion).
         if (defaultStateHash == 0)
@@ -433,6 +467,34 @@ public class PlayerAnimator : MonoBehaviour
             animator.speed = 1f;
         }
 
+        // Subir a la parte de arriba de la pared: clip "Mantle" completo, a la velocidad que dicte PlayerClimb.
+        if (player != null && player.IsClimbing && player.IsMantling && mantleAvailable)
+        {
+            if (!wasMantling)
+            {
+                wasMantling = true;
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(MantleState, MantleCrossFade, 0, 0f);
+            }
+            animator.speed = Mathf.Max(0.05f, player.MantleAnimSpeed);
+
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = climbExitCrossFade;
+            return;
+        }
+        if (wasMantling)
+        {
+            wasMantling = false;
+            animator.speed = 1f;
+        }
+
         // Escalar: una sola animación para cualquier dirección. Quieta cuando no mueves el stick.
         bool climbing = player != null && player.IsClimbing && player.ClimbPoseReady;
         if (climbing && animator.HasState(0, Animator.StringToHash(ClimbState)))
@@ -468,6 +530,71 @@ public class PlayerAnimator : MonoBehaviour
         if (wasClimbing)
         {
             wasClimbing = false;
+            animator.speed = 1f;
+        }
+
+        // Curarse con las frutitas. Quieto: clip "Heal" de cuerpo completo. Caminando: las piernas siguen en Locomotion
+        // y la capa "Heal Layer" (cabeza, torso y brazos) pone encima el clip.
+        bool healingNow = player != null && player.IsDrinking && (healAnimAvailable || healLayerIndex >= 0)
+                          && !player.IsKnockedDown && !player.IsClimbing;
+        if (healingNow)
+        {
+            // Con histéresis para que no parpadee entre los dos modos.
+            bool healMoving = healFullBody ? speed > 0.35f : speed >= 0.15f;
+            bool wantFull = healAnimAvailable && !(healMoving && healLayerIndex >= 0);
+            healAnimSpeedNow = healing != null ? healing.AnimSpeed : 1f;
+            bool healJustChanged = false; // el fotograma en que se manda un CrossFade no se fuerza el estado (se saltaría al final)
+
+            if (!wasHealing)
+            {
+                healJustChanged = true;
+                wasHealing = true;
+                healStartTime = Time.time;
+                healFullBody = wantFull;
+                if (modelTransform != null && yawApplied)
+                {
+                    modelTransform.localRotation = modelBaseRotation;
+                    yawApplied = false;
+                    yawReleaseStart = -1f;
+                }
+                stance = StanceState.None;
+                if (healLayerIndex >= 0)
+                    animator.Play(Animator.StringToHash(HealLayerName + "." + HealState), healLayerIndex, 0f);
+                if (healFullBody) animator.CrossFadeInFixedTime(HealState, HealCrossFade, 0, 0f);
+            }
+            else if (wantFull != healFullBody)
+            {
+                healJustChanged = true;
+                healFullBody = wantFull;
+                float elapsed = (Time.time - healStartTime) * healAnimSpeedNow;
+                if (healFullBody)
+                {
+                    animator.CrossFadeInFixedTime(HealState, HealCrossFade, 0, elapsed);
+                }
+                else
+                {
+                    stance = StanceState.None;
+                    int loco = Animator.StringToHash(LocomotionState);
+                    if (!animator.HasState(0, loco) && defaultStateHash != 0) loco = defaultStateHash;
+                    animator.CrossFadeInFixedTime(loco, 0.2f, 0, 0f);
+                }
+            }
+
+            animator.speed = healAnimSpeedNow;
+            if (healFullBody)
+            {
+                if (!healJustChanged) HoldState(HealState, 0.99f);
+                stance = StanceState.None;
+                exitPending = true;
+                exitFade = drawExitCrossFade;
+                return;
+            }
+            // Caminando: se sigue con la lógica de abajo para que las piernas caminen normal.
+        }
+        else if (wasHealing)
+        {
+            wasHealing = false;
+            healFullBody = false;
             animator.speed = 1f;
         }
 
@@ -513,6 +640,50 @@ public class PlayerAnimator : MonoBehaviour
         if (wasDrawing)
         {
             wasDrawing = false;
+            animator.speed = 1f;
+        }
+
+        // Rodada al aterrizar de una caída larga: clip completo, avanza con su propio desplazamiento.
+        bool landRolling = player != null && player.IsLandRolling && landRollAvailable;
+        if (landRolling)
+        {
+            if (!wasLandRolling)
+            {
+                wasLandRolling = true;
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(LandRollState, LandRollCrossFade, 0, 0f);
+            }
+            animator.speed = Mathf.Max(0.05f, player.LandRollAnimSpeed);
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = LandRollExitCrossFade;
+            return;
+        }
+        if (wasLandRolling)
+        {
+            wasLandRolling = false;
+            animator.speed = 1f;
+        }
+
+        // Caída libre: animación en bucle (el clip no mueve al personaje, lo mueves tú).
+        bool freeFalling = player != null && player.IsFreeFalling && fallAvailable;
+        if (freeFalling)
+        {
+            if (!wasFreeFalling)
+            {
+                wasFreeFalling = true;
+                animator.speed = 1f;
+                animator.CrossFadeInFixedTime(FreeFallState, FreeFallCrossFade, 0, 0f);
+            }
+            animator.speed = Mathf.Max(0.05f, player.FreeFallAnimSpeed);
+            stance = StanceState.None;
+            exitPending = true;
+            exitFade = FreeFallCrossFade;
+            return;
+        }
+        if (wasFreeFalling)
+        {
+            wasFreeFalling = false;
             animator.speed = 1f;
         }
 
@@ -844,6 +1015,33 @@ public class PlayerAnimator : MonoBehaviour
 
         sideUpperWeight = Mathf.MoveTowards(sideUpperWeight, want ? 1f : 0f, dt / Mathf.Max(sideStepUpperBlendTime, 0.01f));
         animator.SetLayerWeight(sideUpperIndex, sideUpperWeight);
+    }
+
+    // Capa de cabeza, torso y brazos para curarse mientras caminas.
+    private void SetupHealLayer()
+    {
+        healLayerIndex = -1;
+        int index = animator.GetLayerIndex(HealLayerName);
+        if (index <= 0)
+        {
+            Debug.Log("[Curación] No hay capa '" + HealLayerName + "': mientras caminas no se verá la animación de curarse (solo estando quieto).", this);
+            return;
+        }
+        if (!animator.HasState(index, Animator.StringToHash(HealLayerName + "." + HealState)))
+        {
+            Debug.LogWarning("[Curación] La capa '" + HealLayerName + "' necesita un estado llamado '" + HealState + "'.", this);
+            return;
+        }
+        healLayerIndex = index;
+        animator.SetLayerWeight(index, 0f);
+    }
+
+    private void UpdateHealLayer(float dt)
+    {
+        if (healLayerIndex < 0) return;
+        bool want = wasHealing && !healFullBody;
+        healLayerWeight = Mathf.MoveTowards(healLayerWeight, want ? 1f : 0f, dt / 0.15f);
+        animator.SetLayerWeight(healLayerIndex, healLayerWeight);
     }
 
     // Con las armas en las manos se usa LocomotionArmed (idle de pelea); sin ellas, Locomotion (el de siempre).

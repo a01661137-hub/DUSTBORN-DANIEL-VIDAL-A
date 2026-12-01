@@ -60,6 +60,27 @@ public class ThirdPersonCamera : MonoBehaviour
     [Tooltip("Qué tan rápido gira la cámara hacia el perfil (más = más rápido).")]
     [SerializeField] private float specialTurnSpeed = 6f;
     [SerializeField] private float specialBlendTime = 0.25f;
+    [Tooltip("Cuando Roach está a menos de estos metros (planos) del jefe, la cámara deja de recalcular hacia dónde girar y mantiene el último ángulo. Evita giros bruscos al pasar cerca del cuerpo.")]
+    [SerializeField] private float specialFreezeYawDistance = 7f;
+    [Tooltip("Durante el ataque especial el cuerpo del jefe no empuja la cámara hacia adelante.")]
+    [SerializeField] private bool specialIgnoreBossBody = true;
+
+    [Header("Cinemática del jefe (grito de fase 2)")]
+    [Tooltip("Ángulo de lado respecto a la línea Roach-jefe. 0 = de frente, 25 = casi de frente, 60 = tres cuartos.")]
+    [SerializeField] private float bossFocusYawOffset = 25f;
+    [Tooltip("Inclinación de la cámara al empezar (grados). Más alto = más desde arriba (cenital).")]
+    [SerializeField] private float bossFocusStartPitch = 16f;
+    [Tooltip("Inclinación en el pico del grito. Más bajo = cámara más a la altura de la cabeza.")]
+    [SerializeField] private float bossFocusPeakPitch = 4f;
+    [Tooltip("Metros de distancia de la cámara a la cabeza al empezar (plano de pecho para arriba).")]
+    [SerializeField] private float bossFocusStartDistance = 10f;
+    [Tooltip("Metros de distancia en el pico del grito (más cerca = más close-up).")]
+    [SerializeField] private float bossFocusPeakDistance = 6.5f;
+    [SerializeField] private float bossFocusTurnSpeed = 5f;
+    [Tooltip("Segundos que tarda en entrar y salir de la cinemática.")]
+    [SerializeField] private float bossFocusBlendTime = 0.5f;
+    [Tooltip("Qué tan rápido sigue la cámara a la cabeza (segundos; menos = más pegada).")]
+    [SerializeField] private float bossFocusSmoothTime = 0.15f;
 
     [Header("Derribo")]
     [Tooltip("Mientras Roach está derribado, la cámara no se puede mover (ni con el mouse ni siguiendo al enemigo fijado).")]
@@ -80,6 +101,16 @@ public class ThirdPersonCamera : MonoBehaviour
     private PlayerRiposte riposte;
     private float specialBlend;
     private float specialSide;
+    private float specialBaseYaw;
+    private bool specialBaseYawSet;
+    private Transform specialIgnoreRoot;
+
+    private Transform bossFocusRoot, bossFocusPoint;
+    private float bossFocusFallbackHeight = 3f;
+    private float bossFocusZoom;
+    private float bossFocusBlend;
+    private float bossFocusSide;
+    private Vector3 bossFocusLastPos;
 
     private float shakeTimeLeft;
     private float shakeTotal = 1f;
@@ -104,6 +135,29 @@ public class ThirdPersonCamera : MonoBehaviour
         shakeTotal = Mathf.Max(duration, 0.01f);
         shakeTimeLeft = shakeTotal;
         shakeMagnitude = magnitude;
+    }
+
+    /// <summary>Empieza la cinemática del jefe: la cámara deja al jugador y encuadra la cabeza del jefe.</summary>
+    public void BeginBossFocus(Transform bossRoot, Transform focusPoint, float fallbackHeight)
+    {
+        bossFocusRoot = bossRoot;
+        bossFocusPoint = focusPoint;
+        bossFocusFallbackHeight = fallbackHeight;
+        bossFocusZoom = 0f;
+        bossFocusLastPos = BossFocusPosition();
+    }
+
+    /// <summary>0 = plano abierto, 1 = el acercamiento del pico del grito.</summary>
+    public void SetBossFocusZoom(float zoom) { bossFocusZoom = Mathf.Clamp01(zoom); }
+
+    /// <summary>Termina la cinemática: la cámara vuelve suave al jugador.</summary>
+    public void EndBossFocus() { bossFocusRoot = null; bossFocusPoint = null; }
+
+    private Vector3 BossFocusPosition()
+    {
+        if (bossFocusPoint != null) return bossFocusPoint.position;
+        if (bossFocusRoot != null) return bossFocusRoot.position + Vector3.up * bossFocusFallbackHeight;
+        return bossFocusLastPos;
     }
 
     private void Start()
@@ -142,16 +196,28 @@ public class ThirdPersonCamera : MonoBehaviour
         Transform specialBoss = riposte != null && riposte.CameraActive ? riposte.Target : null;
         specialBlend = Mathf.MoveTowards(specialBlend, specialBoss != null ? 1f : 0f, Time.unscaledDeltaTime / Mathf.Max(0.01f, specialBlendTime));
 
+        // Cinemática del jefe (grito de fase 2).
+        bool bossFocusing = bossFocusRoot != null;
+        bossFocusBlend = Mathf.MoveTowards(bossFocusBlend, bossFocusing ? 1f : 0f, Time.unscaledDeltaTime / Mathf.Max(0.01f, bossFocusBlendTime));
+        if (bossFocusing) bossFocusLastPos = BossFocusPosition();
+        float focusK = Mathf.SmoothStep(0f, 1f, bossFocusBlend);
+
         Vector3 offset = pivotOffset;
         offset.y = Mathf.Lerp(pivotOffset.y, climbPivotHeight, climbBlend);
         offset.y = Mathf.Lerp(offset.y, specialPivotHeight, specialBlend);
 
+        Vector3 desiredPivot = target.position + offset;
+        if (focusK > 0f) desiredPivot = Vector3.Lerp(desiredPivot, bossFocusLastPos, focusK);
+        float smooth = Mathf.Lerp(followSmoothTime, Mathf.Max(0.01f, bossFocusSmoothTime), focusK);
+
         pivotPosition = Vector3.SmoothDamp(
-            pivotPosition, target.position + offset, ref pivotVelocity, followSmoothTime);
+            pivotPosition, desiredPivot, ref pivotVelocity, smooth);
 
         // Ataque especial: la cámara sigue a Roach de perfil / tres cuartos mientras salta (no depende de la cámara lenta).
         // Derribado: la cámara se queda como está (sigue a Roach pero no gira).
-        if (specialBoss != null)
+        if (bossFocusing)
+            UpdateBossFocusRotation();
+        else if (specialBoss != null)
             UpdateSpecialRotation(specialBoss);
         else if (CameraFrozen)
         {
@@ -170,11 +236,28 @@ public class ThirdPersonCamera : MonoBehaviour
         lockDistanceBlend = Mathf.MoveTowards(lockDistanceBlend, lockedTarget != null ? 1f : 0f, Time.deltaTime * 2f);
         float currentDistance = distance + lockOnExtraDistance * lockDistanceBlend + climbExtraDistance * climbBlend + specialDistanceChange * specialBlend;
 
-        if (specialBoss == null && specialBlend <= 0f) specialSide = 0f;
+        if (specialBoss == null && specialBlend <= 0f) { specialSide = 0f; specialBaseYawSet = false; }
+        if (specialBoss != null)
+        {
+            if (specialIgnoreRoot == null || !specialBoss.IsChildOf(specialIgnoreRoot) && !specialIgnoreRoot.IsChildOf(specialBoss))
+            {
+                BossAI ai = specialBoss.GetComponentInParent<BossAI>();
+                specialIgnoreRoot = ai != null ? ai.transform : specialBoss;
+            }
+        }
+        bool ignoreBossNow = specialIgnoreBossBody && specialBlend > 0f && specialIgnoreRoot != null;
+        if (!bossFocusing && bossFocusBlend <= 0f) bossFocusSide = 0f;
+
+        if (focusK > 0f)
+            currentDistance = Mathf.Lerp(currentDistance, Mathf.Lerp(bossFocusStartDistance, bossFocusPeakDistance, bossFocusZoom), focusK);
 
         float finalDistance = currentDistance;
-        if (Physics.SphereCast(pivotPosition, collisionRadius, direction, out RaycastHit hit,
-                currentDistance, obstacleMask, QueryTriggerInteraction.Ignore))
+        RaycastHit hit;
+        bool blocked = (bossFocusBlend > 0f || ignoreBossNow)
+            ? SphereCastIgnoringBoss(direction, currentDistance, out hit)
+            : Physics.SphereCast(pivotPosition, collisionRadius, direction, out hit,
+                currentDistance, obstacleMask, QueryTriggerInteraction.Ignore);
+        if (blocked)
         {
             finalDistance = Mathf.Max(minDistance, hit.distance);
         }
@@ -191,6 +274,52 @@ public class ThirdPersonCamera : MonoBehaviour
         }
     }
 
+    // Durante la cinemática el cuerpo del jefe no cuenta como pared (si no, la cámara se pegaría a su espada o a su pecho).
+    private bool SphereCastIgnoringBoss(Vector3 direction, float dist, out RaycastHit best)
+    {
+        best = default;
+        bool found = false;
+        float bestDist = float.MaxValue;
+        Transform playerRoot = playerController != null ? playerController.transform : null;
+        RaycastHit[] hits = Physics.SphereCastAll(pivotPosition, collisionRadius, direction, dist, obstacleMask, QueryTriggerInteraction.Ignore);
+        foreach (RaycastHit h in hits)
+        {
+            if (h.distance <= 0f) continue;
+            if (bossFocusRoot != null && h.transform.IsChildOf(bossFocusRoot)) continue;
+            if (specialIgnoreBossBody && specialBlend > 0f && specialIgnoreRoot != null && h.transform.IsChildOf(specialIgnoreRoot)) continue;
+            if (playerRoot != null && h.transform.IsChildOf(playerRoot)) continue;
+            if (h.distance < bestDist) { bestDist = h.distance; best = h; found = true; }
+        }
+        return found;
+    }
+
+    // Cinemática: la cámara se pone de frente al jefe (con un poco de lado) y sube/baja el ángulo con el acercamiento.
+    private void UpdateBossFocusRotation()
+    {
+        // La cámara se pone delante de la cara del jefe (mirando contra hacia donde él mira), sin depender de dónde estés tú.
+        // Así, aunque estés pegado a él o a su costado, no la deja grabándolo por la espalda.
+        Vector3 dir = -bossFocusRoot.forward;
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 0.01f)
+        {
+            dir = bossFocusRoot.position - target.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.01f) return;
+        }
+
+        float baseYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+        if (bossFocusSide == 0f)
+        {
+            float d = Mathf.DeltaAngle(baseYaw, yaw);
+            bossFocusSide = d >= 0f ? 1f : -1f;
+        }
+
+        float k = 1f - Mathf.Exp(-bossFocusTurnSpeed * Time.unscaledDeltaTime);
+        yaw = Mathf.LerpAngle(yaw, baseYaw + bossFocusSide * bossFocusYawOffset, k);
+        float wantedPitch = Mathf.Lerp(bossFocusStartPitch, bossFocusPeakPitch, bossFocusZoom);
+        pitch = Mathf.Lerp(pitch, Mathf.Clamp(wantedPitch, minPitch, maxPitch), k);
+    }
+
     // Durante el salto: la cámara gira hacia un lado de la línea Roach-jefe (perfil o tres cuartos) y sigue a Roach.
     private void UpdateSpecialRotation(Transform boss)
     {
@@ -198,7 +327,13 @@ public class ThirdPersonCamera : MonoBehaviour
         dir.y = 0f;
         if (dir.sqrMagnitude < 0.01f) return;
 
-        float baseYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+        // Cerca del jefe la dirección Roach→jefe cambia muy rápido (o se invierte al pasar encima): se mantiene el último ángulo.
+        if (!specialBaseYawSet || dir.magnitude > specialFreezeYawDistance)
+        {
+            specialBaseYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+            specialBaseYawSet = true;
+        }
+        float baseYaw = specialBaseYaw;
 
         // Se queda del lado en el que ya estaba la cámara, para que no cruce al otro lado de golpe.
         if (specialSide == 0f)

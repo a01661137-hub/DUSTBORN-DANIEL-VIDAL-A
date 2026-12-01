@@ -175,8 +175,8 @@ public class PlayerController : MonoBehaviour
     public KnockdownKind CurrentKnockdownKind => knockdownKind;
 
     // El derribo del Zarpazo se mueve con el desplazamiento de la animación (lo lee RootMotionRelay).
-    public bool UsesClipMotion => IsKnockedDown && knockdownKind == KnockdownKind.Zarpazo && zarpazoUseClipMotion;
-    public float ClipMotionScale => zarpazoClipMotionScale;
+    public bool UsesClipMotion => IsLandRolling || (IsKnockedDown && knockdownKind == KnockdownKind.Zarpazo && zarpazoUseClipMotion);
+    public float ClipMotionScale => IsLandRolling ? LandRollMotionScale : zarpazoClipMotionScale;
     private KnockdownKind knockdownKind = KnockdownKind.Standard;
 
     private float KdFall => knockdownKind == KnockdownKind.Zarpazo ? zarpazoKnockdownDuration : knockdownDuration;
@@ -193,7 +193,7 @@ public class PlayerController : MonoBehaviour
     // También cuenta como bloqueado mientras estás derribado.
     public bool ActionLocked
     {
-        get => actionLocked || IsKnockedDown || IsStunned;
+        get => actionLocked || IsKnockedDown || IsStunned || IsLandRolling;
         set => actionLocked = value;
     }
 
@@ -217,6 +217,8 @@ public class PlayerController : MonoBehaviour
         knockdownKind = kind;
 
         IsJumping = false;
+        IsFreeFalling = false;
+        IsLandRolling = false;
         IsClimbing = false; // un derribo te suelta de la pared
 
         // Cancela cualquier roll o recuperación en curso.
@@ -237,6 +239,33 @@ public class PlayerController : MonoBehaviour
         regenTimer = staminaRegenDelay;
     }
 
+    // Caída larga (la controla PlayerFall; las lee PlayerAnimator).
+    /// <summary>Lleva mucho tiempo en el aire: animación de caída libre.</summary>
+    public bool IsFreeFalling { get; set; }
+    /// <summary>Rodada al aterrizar: avanza con el clip y no se puede controlar.</summary>
+    public bool IsLandRolling { get; private set; }
+    public float FreeFallAnimSpeed { get; set; } = 1f;
+    public float LandRollAnimSpeed { get; private set; } = 1f;
+    public float LandRollMotionScale { get; private set; } = 1f;
+    /// <summary>El Animator tiene los estados FreeFall / LandRoll (lo pone PlayerAnimator).</summary>
+    public bool FreeFallAvailable { get; set; }
+    public bool LandRollAvailable { get; set; }
+
+    public void BeginLandRoll(float animSpeed, float motionScale)
+    {
+        IsLandRolling = true;
+        LandRollAnimSpeed = animSpeed;
+        LandRollMotionScale = motionScale;
+        currentVelocity = Vector3.zero;
+        verticalVelocity = new Vector3(0f, -2f, 0f);
+    }
+
+    public void EndLandRoll()
+    {
+        IsLandRolling = false;
+        currentVelocity = Vector3.zero;
+    }
+
     // Escalar: lo controla PlayerClimb. Mientras escalas, este script no mueve al personaje.
     public bool IsClimbing { get; private set; }
     public float ClimbInput { get; set; } // 0 = quieto en la pared, 1 = subiendo a toda velocidad
@@ -244,9 +273,17 @@ public class PlayerController : MonoBehaviour
     /// <summary>La animación de escalar solo empieza cuando esto es true (PlayerClimb lo activa ya subido al piso).</summary>
     public bool ClimbPoseReady { get; set; }
 
+    /// <summary>Está subiendo a la parte de arriba de la pared (la animación "Mantle"). Lo pone PlayerClimb.</summary>
+    public bool IsMantling { get; set; }
+    /// <summary>El Animator tiene un estado "Mantle". Lo pone PlayerAnimator.</summary>
+    public bool MantleClipAvailable { get; set; }
+    /// <summary>Velocidad con la que se reproduce la animación de subir. Lo pone PlayerClimb.</summary>
+    public float MantleAnimSpeed { get; set; } = 1f;
+
     public void BeginClimb()
     {
         IsClimbing = true;
+        IsMantling = false;
         ClimbPoseReady = false;
         IsJumping = false;
         verticalVelocity = Vector3.zero;
@@ -256,6 +293,7 @@ public class PlayerController : MonoBehaviour
     public void EndClimb()
     {
         IsClimbing = false;
+        IsMantling = false;
         ClimbPoseReady = false;
         verticalVelocity = Vector3.zero;
         currentVelocity = Vector3.zero;
@@ -282,6 +320,7 @@ public class PlayerController : MonoBehaviour
     {
         if (Stamina < amount) return false;
 
+        if (TutorialPrompt.FreeStamina) return true; // tutorial: no gasta
         Stamina -= amount;
         regenTimer = staminaRegenDelay;
         return true;
@@ -314,7 +353,7 @@ public class PlayerController : MonoBehaviour
 
         // Invulnerable en los i-frames del roll y mientras estás derribado (y levantándote, si así lo eliges).
         bool downInvulnerable = IsKnockedDown && (!IsGettingUp || getUpInvulnerable);
-        if (health != null) health.Invulnerable = IsInvulnerable || downInvulnerable || IsSpecialAttacking;
+        if (health != null) health.Invulnerable = IsInvulnerable || downInvulnerable || IsSpecialAttacking || IsLandRolling;
         bool dead = health != null && health.IsDead;
 
         if (!IsRolling && recoveryTimer > 0f) recoveryTimer -= Time.deltaTime;
@@ -418,8 +457,11 @@ public class PlayerController : MonoBehaviour
 
             if (wantsRun)
             {
-                Stamina = Mathf.Max(0f, Stamina - runStaminaPerSecond * Time.deltaTime);
-                regenTimer = staminaRegenDelay;
+                if (!TutorialPrompt.FreeStamina)
+                {
+                    Stamina = Mathf.Max(0f, Stamina - runStaminaPerSecond * Time.deltaTime);
+                    regenTimer = staminaRegenDelay;
+                }
             }
 
             // Sin lock-on el personaje mira hacia donde camina; con lock-on sigue mirando al enemigo (strafe).
@@ -537,8 +579,11 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        Stamina -= rollStaminaCost;
-        regenTimer = staminaRegenDelay;
+        if (!TutorialPrompt.FreeStamina)
+        {
+            Stamina -= rollStaminaCost;
+            regenTimer = staminaRegenDelay;
+        }
         rollTimer = currentRollDuration;
 
         if (lockedRollKind != LockedRollKind.None)
